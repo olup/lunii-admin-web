@@ -29,6 +29,18 @@ textarea {
   display: flex;
   flex-direction: column;
 }
+.app-shell[data-homepage-color="teal"] {
+  --homepage-tint: var(--mantine-color-teal-5);
+}
+.app-shell[data-homepage-color="violet"] {
+  --homepage-tint: var(--mantine-color-violet-5);
+}
+.app-shell[data-homepage-color="pink"] {
+  --homepage-tint: var(--mantine-color-pink-5);
+}
+.app-shell[data-homepage-color] {
+  background: color-mix(in srgb, var(--app-bg), var(--homepage-tint) 16%);
+}
 .site-header {
   padding: 25px 0;
   border-bottom: 1px solid var(--app-border);

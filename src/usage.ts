@@ -75,8 +75,14 @@ function hasBrowserStorage() {
 }
 
 const storageAvailable = Boolean(browserKey && hasBrowserStorage());
+const sdkFetchOptions = {
+  cache: "no-store",
+  credentials: "omit",
+  referrerPolicy: "no-referrer",
+} satisfies RequestInit;
 const analytics = browserKey ? posthog.init(browserKey, {
   api_host: ingestionOrigin,
+  fetch_options: sdkFetchOptions,
   persistence: storageAvailable ? "localStorage" : "memory",
   persistence_name: "lunii_usage",
   opt_out_capturing_persistence_type: "localStorage",
@@ -91,7 +97,9 @@ const analytics = browserKey ? posthog.init(browserKey, {
   capture_heatmaps: false,
   disable_session_recording: true,
   disable_surveys: true,
-  advanced_disable_flags: true,
+  disable_compression: true,
+  flag_keys: ["demo"],
+  remote_config_refresh_interval_ms: 0,
   save_referrer: false,
   save_campaign_params: false,
   ip: false,
@@ -117,6 +125,17 @@ const analytics = browserKey ? posthog.init(browserKey, {
     return null;
   },
 }) : undefined;
+
+export function subscribeToFeatureFlags(notify: () => void) {
+  return analytics?.onFeatureFlags(notify) ?? (() => {});
+}
+
+export function getHomepageColor() {
+  const flag = analytics?.getFeatureFlag("demo", { fresh: true, send_event: false });
+  if (flag === true || flag === "teal") return "teal";
+  if (flag === "violet" || flag === "pink") return flag;
+  return undefined;
+}
 
 export function captureUsage(...[name, properties]: UsageEvent) {
   if (storageAvailable && analytics) {
