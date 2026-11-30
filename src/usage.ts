@@ -6,13 +6,6 @@ import type { UsageEvent } from "./usage-events";
 
 const browserKey: string | undefined = import.meta.env.VITE_PORCUPINE_BROWSER_KEY;
 const ingestionOrigin = "https://api.getporcupine.eu";
-const usagePropertyNames = new Set([
-  "device_generation",
-  "has_pack_title",
-  "archive_size_mib",
-  "install_duration_ms",
-  "move_direction",
-]);
 
 function send(path: string, headers: Record<string, string>, body: Record<string, unknown>) {
   void fetch(`${ingestionOrigin}${path}`, {
@@ -108,17 +101,14 @@ const analytics = browserKey ? posthog.init(browserKey, {
       sendException(event);
       return null;
     }
-    if (!event?.event.startsWith("lunii_")) return null;
+    if (!event || !(event.event.startsWith("lunii_") || event.event === "$feature_flag_called")) return null;
 
-    const { distinct_id, $session_id } = event.properties;
-    const properties = Object.fromEntries(
-      Object.entries(event.properties).filter(([name]) => usagePropertyNames.has(name)),
-    );
+    const { distinct_id, $session_id, ...properties } = event.properties;
 
     // Use the native transport so every request omits credentials and referrers.
     sendUsage(
       event.event,
-      Object.keys(properties).length ? properties : undefined,
+      properties,
       typeof distinct_id === "string" ? distinct_id : undefined,
       typeof $session_id === "string" ? $session_id : undefined,
     );
@@ -130,8 +120,15 @@ export function subscribeToFeatureFlags(notify: () => void) {
   return analytics?.onFeatureFlags(notify) ?? (() => {});
 }
 
-export function getHomepageColor() {
-  const flag = analytics?.getFeatureFlag("demo", { fresh: true, send_event: false });
+export function getHomepageFlag() {
+  return analytics?.getFeatureFlag("demo", { fresh: true, send_event: false });
+}
+
+export function captureHomepageFlagExposure() {
+  analytics?.getFeatureFlag("demo", { fresh: true });
+}
+
+export function homepageColorForFlag(flag: ReturnType<typeof getHomepageFlag>) {
   if (flag === true || flag === "teal") return "teal";
   if (flag === "violet" || flag === "pink") return flag;
   return undefined;

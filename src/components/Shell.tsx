@@ -10,11 +10,11 @@ import {
 } from "@mantine/core";
 import { IconBrandGithub, IconMoon, IconSun } from "@tabler/icons-react";
 import { ReactNode } from "react";
-import type { getHomepageColor } from "../usage";
+import type { homepageColorForFlag } from "../usage";
 
 export function Shell({ children, homepageColor }: {
   children: ReactNode;
-  homepageColor: ReturnType<typeof getHomepageColor>;
+  homepageColor: ReturnType<typeof homepageColorForFlag>;
 }) {
   const scheme = useComputedColorScheme("light");
   const { setColorScheme } = useMantineColorScheme();
