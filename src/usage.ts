@@ -32,25 +32,31 @@ function sendUsage(name: string, properties?: Record<string, unknown>, actorId?:
   });
 }
 
-function sendException({ uuid, timestamp, properties }: CaptureResult) {
+function sendPostHogEvent(
+  { event, uuid, timestamp }: CaptureResult,
+  distinctId: string,
+  properties: Record<string, unknown>,
+) {
   if (!browserKey) return;
-  const exceptions = publicExceptions(properties.$exception_list, window.location.origin);
-  if (exceptions.length === 0) return;
-
   send("/batch/", { "Content-Type": "text/plain" }, {
     api_key: browserKey,
     sent_at: new Date().toISOString(),
     batch: [{
-      event: "$exception",
-      distinct_id: "$posthog_cookieless",
+      event,
+      distinct_id: distinctId,
       timestamp,
       uuid,
-      properties: {
-        $exception_list: exceptions,
-        $exception_build_id: __COMMIT_HASH__.trim(),
-        $geoip_disable: true,
-      },
+      properties: { ...properties, $geoip_disable: true },
     }],
+  });
+}
+
+function sendException(event: CaptureResult) {
+  const exceptions = publicExceptions(event.properties.$exception_list, window.location.origin);
+  if (exceptions.length === 0) return;
+  sendPostHogEvent(event, "$posthog_cookieless", {
+    $exception_list: exceptions,
+    $exception_build_id: __COMMIT_HASH__.trim(),
   });
 }
 
@@ -101,7 +107,12 @@ const analytics = browserKey ? posthog.init(browserKey, {
       sendException(event);
       return null;
     }
-    if (!event || !(event.event.startsWith("lunii_") || event.event === "$feature_flag_called")) return null;
+    if (event?.event === "$feature_flag_called") {
+      const { distinct_id } = event.properties;
+      if (typeof distinct_id === "string") sendPostHogEvent(event, distinct_id, event.properties);
+      return null;
+    }
+    if (!event?.event.startsWith("lunii_")) return null;
 
     const { distinct_id, $session_id, ...properties } = event.properties;
 
