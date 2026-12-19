@@ -2,7 +2,6 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { state } from "../../store";
 import { cleanMp3Header } from "../mp3";
 
-// A conversion fails only after FFmpeg reports no progress for this long.
 const STALL_TIMEOUT_MS = 5 * 60_000;
 
 let ready: Promise<FFmpeg> | undefined;
@@ -136,11 +135,10 @@ export function isLuniiMp3(bytes: Uint8Array) {
   return true;
 }
 
-// A failed conversion, with the last lines FFmpeg printed to explain it.
 export class ConversionError extends Error {
   constructor(
     message: string,
-    readonly details: string[],
+    readonly ffmpegLog: string[],
     options?: ErrorOptions,
   ) {
     super(message, options);
@@ -175,7 +173,7 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
     };
     renew();
   });
-  // FFmpeg also logs while it works, including when it cannot report progress.
+  // Log output counts as activity, so a conversion without progress reports is not killed.
   const onLog = ({ message }: { message: string }) => {
     log.push(message);
     if (log.length > LOG_LINES) log.shift();

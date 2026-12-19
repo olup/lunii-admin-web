@@ -3,8 +3,6 @@ const MiB = 1024 * 1024;
 export const formatMiB = (bytes: number) =>
   `${Math.max(1, Math.ceil(bytes / MiB)).toLocaleString("fr-FR")} Mo`;
 
-// True when the browser refused a write because the disk or the origin quota is full.
-// Errors are often wrapped, so the whole `cause` chain is checked.
 export function isOutOfSpace(error: unknown) {
   let current = error;
   for (let depth = 0; current && depth < 10; depth++) {
@@ -17,9 +15,7 @@ export function isOutOfSpace(error: unknown) {
 
 export type TemporarySpace = { available: number; used: number };
 
-// Space this site uses and may still use for temporary files (OPFS), where
-// the ZIP is extracted and the converted files wait before the copy.
-// Chrome derives the quota from the free disk space of the computer.
+// OPFS usage and remaining quota; Chrome derives the quota from the computer's free disk space.
 export async function temporarySpace(): Promise<TemporarySpace | undefined> {
   try {
     const { quota, usage } = await navigator.storage.estimate();

@@ -125,7 +125,6 @@ export const useRemovePackMutation = () => {
     onSettled: refresh,
   });
 };
-// The ZIP whose install failed last, kept for the retry button.
 let retryTarget: {
   handle: FileSystemDirectoryHandle;
   file: FileSystemFileHandle;
@@ -152,7 +151,8 @@ function useRunInstall() {
           for (const fileHandle of fileHandles) {
             const startedAt = performance.now();
             try {
-              const { hasTitle, archiveSize, skipped } = await installPack(
+              const { hasTitle, archiveSize, replacedBySilence } =
+                await installPack(
                 fileHandle,
                 device,
                 handle,
@@ -167,7 +167,7 @@ function useRunInstall() {
                 name: fileHandle.name,
                 status: "success",
                 message: "Installé sur la Lunii",
-                skipped,
+                replacedBySilence,
               });
               installation.packInstallationProgress.doneCount.set(
                 installation.packInstallationProgress.doneCount.peek() + 1,
@@ -177,9 +177,10 @@ function useRunInstall() {
                 name: fileHandle.name,
                 status: "error",
                 message: errorMessage(error),
-                file: error instanceof PackFileError ? error.file : undefined,
-                details:
-                  error instanceof PackFileError ? error.details : undefined,
+                failedAsset:
+                  error instanceof PackFileError ? error.asset : undefined,
+                ffmpegLog:
+                  error instanceof PackFileError ? error.ffmpegLog : undefined,
               });
               retryTarget = { handle, file: fileHandle };
               installation.canRetry.set(true);
@@ -221,7 +222,6 @@ export const useInstallPack = () => {
     await run(handle, fileHandles);
   };
 };
-// Installs again only the ZIP that failed; the ones after it are left out.
 export const useRetryInstall = () => {
   const run = useRunInstall();
   return async () => {

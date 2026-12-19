@@ -5,7 +5,6 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
   "base64",
 );
-// A one-screen STUdio pack; without the image file the install fails on it.
 async function packZip(
   uuid: string,
   title: string,
@@ -445,8 +444,8 @@ test("failed metadata save keeps the entered text and allows a retry", async ({
   ).toBeDisabled();
 });
 
-// Makes the file picker return these ZIPs. A ZIP given as a pair is broken on
-// the first read and fixed afterwards, like a file repaired on disk.
+// A [first, later] pair serves `first` on the first read and `later` afterwards,
+// like a ZIP repaired on disk.
 async function pickZips(page: Page, zips: [string, string | [string, string]][]) {
   await page.evaluate((zips) => {
     const file = (base64: string, name: string) =>

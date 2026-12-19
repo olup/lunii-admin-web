@@ -61,9 +61,9 @@ const FailurePanel = ({ failure }: { failure: FileFailure }) => (
   >
     <Text size="sm">{failure.message}</Text>
     <Text size="sm" mt={6}>
-      Fichier en cause : <FilePath path={failure.file} />
+      Fichier en cause : <FilePath path={failure.asset} />
     </Text>
-    <FfmpegDetails lines={failure.details} />
+    <FfmpegDetails lines={failure.ffmpegLog} />
     <Group mt="sm" gap="xs">
       <Button
         size="xs"
@@ -213,16 +213,16 @@ export const InstallModal = () => {
             title={result.name}
           >
             {result.message}
-            {result.file && (
+            {result.failedAsset && (
               <Text size="sm" mt={6}>
-                Fichier en cause : <FilePath path={result.file} />
+                Fichier en cause : <FilePath path={result.failedAsset} />
               </Text>
             )}
-            <FfmpegDetails lines={result.details} />
-            {!!result.skipped?.length && (
+            <FfmpegDetails lines={result.ffmpegLog} />
+            {!!result.replacedBySilence?.length && (
               <Text size="sm" mt={6} component="div">
                 Remplacés par un silence :{" "}
-                {result.skipped.map((path, index) => (
+                {result.replacedBySilence.map((path, index) => (
                   <span key={path}>
                     {index > 0 && ", "}
                     <FilePath path={path} />

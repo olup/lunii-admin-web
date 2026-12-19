@@ -39,11 +39,10 @@ import { DeviceV2, DeviceV3 } from "./deviceInfo";
 import { installPreparedPack } from "./transactions";
 import { PackMetadata, StudioPack } from "./types";
 
-// Names the asset inside the ZIP that could not be read or converted.
 export class PackFileError extends Error {
-  readonly details: string[];
+  readonly ffmpegLog: string[];
   constructor(
-    readonly file: string,
+    readonly asset: string,
     cause: unknown,
   ) {
     super(
@@ -52,7 +51,7 @@ export class PackFileError extends Error {
         : "Ce fichier n’a pas pu être préparé.",
       { cause },
     );
-    this.details = cause instanceof ConversionError ? cause.details : [];
+    this.ffmpegLog = cause instanceof ConversionError ? cause.ffmpegLog : [];
   }
 }
 
@@ -108,9 +107,7 @@ export const installPack = async (
     await unzip(file, zipDir);
     await refreshTemporarySpace();
 
-    const skipped: string[] = [];
-    // On failure, the install waits for the user to retry the file, replace
-    // it with the placeholder (when there is one) or cancel the pack.
+    const replacedBySilence: string[] = [];
     const convertPackFile = async (
       name: string,
       convert: (file: File) => Promise<Uint8Array>,
@@ -128,14 +125,14 @@ export const installPack = async (
         }
         await refreshTemporarySpace();
         const choice = await askFileFailure({
-          file: path,
+          asset: path,
           message: failure.message,
-          details: failure.details,
+          ffmpegLog: failure.ffmpegLog,
           canSkip: placeholder !== undefined,
         });
         if (choice === "retry") continue;
         if (choice === "skip" && placeholder) {
-          skipped.push(path);
+          replacedBySilence.push(path);
           return placeholder;
         }
         throw failure;
@@ -303,7 +300,7 @@ export const installPack = async (
     }
 
     const hasTitle = typeof pack.title === "string" && pack.title.trim() !== "";
-    return { hasTitle, archiveSize: file.size, skipped };
+    return { hasTitle, archiveSize: file.size, replacedBySilence };
   } catch (error) {
     if (copying || !isOutOfSpace(error)) throw error;
     throw new Error(
