@@ -6,7 +6,12 @@ const PNG = Buffer.from(
   "base64",
 );
 // A one-screen STUdio pack; without the image file the install fails on it.
-async function packZip(uuid: string, title: string, withImage = true) {
+async function packZip(
+  uuid: string,
+  title: string,
+  withImage = true,
+  audio?: { name: string; data: string },
+) {
   const zip = new JSZip();
   zip.file(
     "story.json",
@@ -18,6 +23,7 @@ async function packZip(uuid: string, title: string, withImage = true) {
         {
           uuid,
           image: "cover.png",
+          audio: audio?.name,
           okTransition: null,
           homeTransition: null,
           controlSettings: {
@@ -33,6 +39,7 @@ async function packZip(uuid: string, title: string, withImage = true) {
   );
   zip.folder("assets");
   if (withImage) zip.file("assets/cover.png", PNG);
+  if (audio) zip.file(`assets/${audio.name}`, audio.data);
   return zip.generateAsync({ type: "base64" });
 }
 
@@ -464,7 +471,7 @@ async function pickZips(page: Page, zips: [string, string | [string, string]][])
   }, zips);
 }
 
-test("a failed install names the asset and retries only that pack", async ({
+test("a failing file pauses the install until it is retried or the pack is cancelled", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -488,6 +495,20 @@ test("a failed install names the asset and retries only that pack", async ({
     .getByRole("button", { name: "Installer des packs", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
+  const panel = dialog.getByRole("alert").filter({
+    hasText: "Un fichier bloque l’installation",
+  });
+  await expect(panel).toContainText("Fichier en cause : assets/cover.png");
+  await expect(dialog).toContainText(
+    "Espace disponible pour les fichiers temporaires",
+  );
+  // Images have no placeholder, so only retry and cancel are offered.
+  await expect(
+    panel.getByRole("button", { name: "Remplacer par un silence" }),
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "Réessayer ce fichier" }).click();
+  await expect(panel).toContainText("Fichier en cause : assets/cover.png");
+  await panel.getByRole("button", { name: "Annuler ce pack" }).click();
   await expect(dialog).toContainText("Installation interrompue");
   await expect(dialog).toContainText("Fichier en cause : assets/cover.png");
   await expect(dialog).toContainText("1 pack(s) restant(s)");
@@ -497,6 +518,52 @@ test("a failed install names the asset and retries only that pack", async ({
   await expect(dialog).toContainText("premier.zip");
   await expect(dialog).not.toContainText("second.zip");
   await expect(dialog.getByRole("button", { name: /Réessayer/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Retour à mes histoires" }).click();
+  await expect(page.locator(".pack-row")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("an audio file that cannot be converted can be replaced by silence", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "son.zip",
+      await packZip("00000000-0000-0000-0000-000000000051", "Son", true, {
+        name: "bad.ogg",
+        data: "invalid audio",
+      }),
+    ],
+  ]);
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const panel = dialog.getByRole("alert").filter({
+    hasText: "Un fichier bloque l’installation",
+  });
+  await expect(panel).toContainText("FFmpeg n’a pas pu convertir ce fichier", {
+    timeout: 120_000,
+  });
+  await expect(panel).toContainText("Fichier en cause : assets/bad.ogg");
+  await panel.getByText("Dernières lignes de FFmpeg").click();
+  await expect(panel.locator("pre")).not.toBeEmpty();
+  await panel.getByRole("button", { name: "Réessayer ce fichier" }).click();
+  await expect(panel).toContainText("FFmpeg n’a pas pu convertir ce fichier", {
+    timeout: 120_000,
+  });
+  await panel.getByRole("button", { name: "Remplacer par un silence" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
+  await expect(dialog).toContainText(
+    "Remplacés par un silence : assets/bad.ogg",
+  );
   await dialog.getByRole("button", { name: "Retour à mes histoires" }).click();
   await expect(page.locator(".pack-row")).toHaveCount(1);
   expect(errors).toEqual([]);

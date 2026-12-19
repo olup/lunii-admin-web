@@ -1,6 +1,16 @@
 import { observable } from "@legendapp/state";
 import { PackMetadata } from "./utils/lunii/types";
 import { DeviceV2, DeviceV3 } from "./utils/lunii/deviceInfo";
+import type { TemporarySpace } from "./utils/storage";
+
+// A file of the pack that could not be converted, waiting for the user's choice.
+export type FileFailure = {
+  file: string;
+  message: string;
+  details: string[];
+  canSkip: boolean;
+};
+export type FileFailureChoice = "retry" | "skip" | "cancel";
 
 export const state = observable({
   luniiHandle: null as FileSystemDirectoryHandle | null,
@@ -21,10 +31,16 @@ export const state = observable({
       message: string;
       // Asset path inside the ZIP that caused the error, when known.
       file?: string;
+      // Last lines printed by FFmpeg when a conversion failed.
+      details?: string[];
+      // Audio files replaced by silence at the user's request.
+      skipped?: string[];
     }[],
     isInstalling: false,
     // Whether the ZIP that failed can be installed again.
     canRetry: false,
+    fileFailure: null as FileFailure | null,
+    temporarySpace: null as TemporarySpace | null,
     packInstallationProgress: {
       totalCount: 0,
       doneCount: 0,
@@ -50,6 +66,7 @@ export const state = observable({
 export const resetPackInstallationState = () => {
   state.installation.assign({
     pack: null,
+    fileFailure: null,
     audioFileGenerationProgress: {
       conversionProgress: 0,
       totalCount: 0,
@@ -64,6 +81,8 @@ export const resetInstallationState = () => {
   state.installation.set({
     results: [],
     canRetry: false,
+    fileFailure: null,
+    temporarySpace: null,
     packInstallationProgress: {
       totalCount: 0,
       doneCount: 0,
@@ -78,3 +97,21 @@ export const resetInstallationState = () => {
     step: "",
   });
 };
+
+let answerPending: ((choice: FileFailureChoice) => void) | null = null;
+
+// Pauses the install until the user picks what to do with the failed file.
+export function askFileFailure(failure: FileFailure) {
+  answerPending?.("cancel");
+  state.installation.fileFailure.set(failure);
+  return new Promise<FileFailureChoice>((resolve) => {
+    answerPending = resolve;
+  });
+}
+
+export function answerFileFailure(choice: FileFailureChoice) {
+  const resolve = answerPending;
+  answerPending = null;
+  state.installation.fileFailure.set(null);
+  resolve?.(choice);
+}

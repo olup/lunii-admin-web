@@ -1,8 +1,12 @@
 import { stringify } from "yaml";
 import { BLANK_MP3_FILE } from "..";
-import { resetPackInstallationState, state } from "../../store";
+import {
+  askFileFailure,
+  resetPackInstallationState,
+  state,
+} from "../../store";
 import { encryptFirstBlock, v2CommonKey } from "../cipher";
-import { convertAudioToMP3 } from "../converters/audio";
+import { ConversionError, convertAudioToMP3 } from "../converters/audio";
 import { convertImageToBmp4 } from "../converters/image";
 import { encryptAes } from "../crypto/aes";
 import { encryptXxtea } from "../crypto/xxtea";
@@ -27,6 +31,7 @@ import {
   deviceSpaceMessage,
   directorySize,
   isOutOfSpace,
+  temporarySpace,
   temporarySpaceMessage,
 } from "../storage";
 import { unzip } from "../zip";
@@ -36,6 +41,7 @@ import { PackMetadata, StudioPack } from "./types";
 
 // Names the asset inside the ZIP that could not be read or converted.
 export class PackFileError extends Error {
+  readonly details: string[];
   constructor(
     readonly file: string,
     cause: unknown,
@@ -46,8 +52,12 @@ export class PackFileError extends Error {
         : "Ce fichier n’a pas pu être préparé.",
       { cause },
     );
+    this.details = cause instanceof ConversionError ? cause.details : [];
   }
 }
+
+const refreshTemporarySpace = async () =>
+  state.installation.temporarySpace.set((await temporarySpace()) ?? null);
 
 export const installPack = async (
   archive: FileSystemFileHandle,
@@ -96,17 +106,39 @@ export const installPack = async (
 
     // unzip the archive
     await unzip(file, zipDir);
+    await refreshTemporarySpace();
 
+    const skipped: string[] = [];
+    // On failure, the install waits for the user to retry the file, replace
+    // it with the placeholder (when there is one) or cancel the pack.
     const convertPackFile = async (
       name: string,
       convert: (file: File) => Promise<Uint8Array>,
+      placeholder?: Uint8Array,
     ) => {
       const path = "assets/" + name;
-      try {
-        const handle = await getFileHandleFromPath(zipDir, path);
-        return await convert(await handle.getFile());
-      } catch (error) {
-        throw new PackFileError(path, error);
+      for (;;) {
+        let failure: PackFileError;
+        try {
+          const handle = await getFileHandleFromPath(zipDir, path);
+          return await convert(await handle.getFile());
+        } catch (error) {
+          failure = new PackFileError(path, error);
+          if (isOutOfSpace(error)) throw failure;
+        }
+        await refreshTemporarySpace();
+        const choice = await askFileFailure({
+          file: path,
+          message: failure.message,
+          details: failure.details,
+          canSkip: placeholder !== undefined,
+        });
+        if (choice === "retry") continue;
+        if (choice === "skip" && placeholder) {
+          skipped.push(path);
+          return placeholder;
+        }
+        throw failure;
       }
     };
 
@@ -212,6 +244,7 @@ export const installPack = async (
       const assetName = asset.position.toString().padStart(8, "0");
       await writeFile(outDir, "rf/000/" + assetName, cipheredBmp, true);
       // await writeFile(outDir, "rf/000/" + assetName + "-debug.bmp", bmp, true); // debug
+      await refreshTemporarySpace();
     }
     console.log("All images were successfully converted to bmp4");
 
@@ -235,7 +268,11 @@ export const installPack = async (
       }
 
       // otherwise convert the file
-      const mp3 = await convertPackFile(asset.name, convertAudioToMP3);
+      const mp3 = await convertPackFile(
+        asset.name,
+        convertAudioToMP3,
+        BLANK_MP3_FILE,
+      );
       const cipheredMp3 = await encryptFirstBlock(mp3, encrypt);
 
       await writeFile(outDir, "sf/000/" + assetName, cipheredMp3, true);
@@ -246,6 +283,7 @@ export const installPack = async (
       state.installation.audioFileGenerationProgress.doneCount.set(
         asset.position + 1,
       );
+      await refreshTemporarySpace();
     }
     console.log("All audios were successfully converted to mp3");
 
@@ -265,7 +303,7 @@ export const installPack = async (
     }
 
     const hasTitle = typeof pack.title === "string" && pack.title.trim() !== "";
-    return { hasTitle, archiveSize: file.size };
+    return { hasTitle, archiveSize: file.size, skipped };
   } catch (error) {
     if (copying || !isOutOfSpace(error)) throw error;
     throw new Error(

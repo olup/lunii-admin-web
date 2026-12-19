@@ -152,7 +152,7 @@ function useRunInstall() {
           for (const fileHandle of fileHandles) {
             const startedAt = performance.now();
             try {
-              const { hasTitle, archiveSize } = await installPack(
+              const { hasTitle, archiveSize, skipped } = await installPack(
                 fileHandle,
                 device,
                 handle,
@@ -167,6 +167,7 @@ function useRunInstall() {
                 name: fileHandle.name,
                 status: "success",
                 message: "Installé sur la Lunii",
+                skipped,
               });
               installation.packInstallationProgress.doneCount.set(
                 installation.packInstallationProgress.doneCount.peek() + 1,
@@ -177,6 +178,8 @@ function useRunInstall() {
                 status: "error",
                 message: errorMessage(error),
                 file: error instanceof PackFileError ? error.file : undefined,
+                details:
+                  error instanceof PackFileError ? error.details : undefined,
               });
               retryTarget = { handle, file: fileHandle };
               installation.canRetry.set(true);

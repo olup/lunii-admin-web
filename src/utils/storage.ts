@@ -15,17 +15,23 @@ export function isOutOfSpace(error: unknown) {
   return false;
 }
 
-// Space the browser still lets this site use for temporary files (OPFS).
+export type TemporarySpace = { available: number; used: number };
+
+// Space this site uses and may still use for temporary files (OPFS), where
+// the ZIP is extracted and the converted files wait before the copy.
 // Chrome derives the quota from the free disk space of the computer.
-export async function availableTemporarySpace(): Promise<number | undefined> {
+export async function temporarySpace(): Promise<TemporarySpace | undefined> {
   try {
     const { quota, usage } = await navigator.storage.estimate();
     if (quota === undefined || usage === undefined) return undefined;
-    return Math.max(0, quota - usage);
+    return { available: Math.max(0, quota - usage), used: usage };
   } catch {
     return undefined;
   }
 }
+
+export const availableTemporarySpace = async () =>
+  (await temporarySpace())?.available;
 
 export async function directorySize(
   directory: FileSystemDirectoryHandle,

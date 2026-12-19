@@ -11,15 +11,88 @@ import {
   Title,
 } from "@mantine/core";
 import {
+  IconAlertTriangle,
   IconCheck,
   IconDeviceGamepad2,
   IconRefresh,
+  IconVolumeOff,
   IconX,
 } from "@tabler/icons-react";
 import { useState } from "react";
 import { useRetryInstall } from "../queries";
-import { resetInstallationState, state } from "../store";
+import {
+  answerFileFailure,
+  type FileFailure,
+  resetInstallationState,
+  state,
+} from "../store";
+import { formatMiB, type TemporarySpace } from "../utils/storage";
 import { TetrisBox } from "./Tetris";
+
+const FilePath = ({ path }: { path: string }) => (
+  <Code style={{ wordBreak: "break-all" }}>{path}</Code>
+);
+
+const SpaceLine = ({ space }: { space: TemporarySpace | null }) =>
+  space && (
+    <Text size="xs" c="dimmed">
+      Espace disponible pour les fichiers temporaires :{" "}
+      {formatMiB(space.available)} (utilisé : {formatMiB(space.used)})
+    </Text>
+  );
+
+const FfmpegDetails = ({ lines }: { lines?: string[] }) =>
+  !!lines?.length && (
+    <details style={{ marginTop: 8 }}>
+      <summary style={{ cursor: "pointer", fontSize: 14 }}>
+        Dernières lignes de FFmpeg
+      </summary>
+      <Code block mt={6} style={{ whiteSpace: "pre-wrap" }}>
+        {lines.join("\n")}
+      </Code>
+    </details>
+  );
+
+const FailurePanel = ({ failure }: { failure: FileFailure }) => (
+  <Alert
+    color="orange"
+    icon={<IconAlertTriangle size={18} />}
+    title="Un fichier bloque l’installation"
+  >
+    <Text size="sm">{failure.message}</Text>
+    <Text size="sm" mt={6}>
+      Fichier en cause : <FilePath path={failure.file} />
+    </Text>
+    <FfmpegDetails lines={failure.details} />
+    <Group mt="sm" gap="xs">
+      <Button
+        size="xs"
+        leftSection={<IconRefresh size={14} />}
+        onClick={() => answerFileFailure("retry")}
+      >
+        Réessayer ce fichier
+      </Button>
+      {failure.canSkip && (
+        <Button
+          size="xs"
+          variant="light"
+          leftSection={<IconVolumeOff size={14} />}
+          onClick={() => answerFileFailure("skip")}
+        >
+          Remplacer par un silence
+        </Button>
+      )}
+      <Button
+        size="xs"
+        variant="subtle"
+        color="red"
+        onClick={() => answerFileFailure("cancel")}
+      >
+        Annuler ce pack
+      </Button>
+    </Group>
+  </Alert>
+);
 const labels: Record<string, string> = {
   AUDIO_ENGINE: "Téléchargement et démarrage du moteur audio…",
   UNZIPPING: "Ouverture du fichier ZIP",
@@ -104,6 +177,9 @@ export const InstallModal = () => {
                   animated
                 />
               )}
+              <Text component="div" mt="sm">
+                <SpaceLine space={installation.temporarySpace} />
+              </Text>
             </>
           ) : (
             <Text c="dimmed">
@@ -114,6 +190,9 @@ export const InstallModal = () => {
             </Text>
           )}
         </div>
+        {running && installation.fileFailure && (
+          <FailurePanel failure={installation.fileFailure} />
+        )}
         {running && (
           <Alert variant="light" color="teal">
             Gardez la Lunii branchée et cette page ouverte jusqu’à la fin de la
@@ -136,8 +215,19 @@ export const InstallModal = () => {
             {result.message}
             {result.file && (
               <Text size="sm" mt={6}>
-                Fichier en cause :{" "}
-                <Code style={{ wordBreak: "break-all" }}>{result.file}</Code>
+                Fichier en cause : <FilePath path={result.file} />
+              </Text>
+            )}
+            <FfmpegDetails lines={result.details} />
+            {!!result.skipped?.length && (
+              <Text size="sm" mt={6} component="div">
+                Remplacés par un silence :{" "}
+                {result.skipped.map((path, index) => (
+                  <span key={path}>
+                    {index > 0 && ", "}
+                    <FilePath path={path} />
+                  </span>
+                ))}
               </Text>
             )}
           </Alert>
