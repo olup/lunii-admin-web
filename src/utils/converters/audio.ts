@@ -2,6 +2,9 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { state } from "../../store";
 import { cleanMp3Header } from "../mp3";
 
+// A conversion fails only after FFmpeg reports no progress for this long.
+const STALL_TIMEOUT_MS = 5 * 60_000;
+
 let ready: Promise<FFmpeg> | undefined;
 async function deadline<T>(
   task: Promise<T>,
@@ -150,7 +153,7 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
       timer = setTimeout(() => {
         ffmpeg.terminate();
         reject(new Error("La conversion ne progresse plus."));
-      }, 120_000);
+      }, STALL_TIMEOUT_MS);
     };
     renew();
   });
@@ -192,7 +195,7 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
     ffmpeg.terminate();
     ready = undefined;
     throw new Error(
-      "La conversion audio a échoué ou n’a plus progressé depuis deux minutes. Vérifiez le fichier audio, puis réessayez.",
+      "La conversion audio a échoué ou n’a plus progressé depuis cinq minutes. Vérifiez le fichier audio, puis réessayez.",
       { cause: error },
     );
   } finally {

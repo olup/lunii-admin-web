@@ -2,6 +2,7 @@ import {
   Alert,
   Badge,
   Button,
+  Code,
   Group,
   Modal,
   Progress,
@@ -9,8 +10,14 @@ import {
   Text,
   Title,
 } from "@mantine/core";
-import { IconCheck, IconDeviceGamepad2, IconX } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconDeviceGamepad2,
+  IconRefresh,
+  IconX,
+} from "@tabler/icons-react";
 import { useState } from "react";
+import { useRetryInstall } from "../queries";
 import { resetInstallationState, state } from "../store";
 import { TetrisBox } from "./Tetris";
 const labels: Record<string, string> = {
@@ -24,6 +31,8 @@ const labels: Record<string, string> = {
 export const InstallModal = () => {
   const [showTetris, setShowTetris] = useState(false);
   const installation = state.installation.use();
+  const busy = state.isWriting.use();
+  const retry = useRetryInstall();
   const running = installation.isInstalling;
   const results = installation.results;
   const audio = installation.audioFileGenerationProgress;
@@ -125,12 +134,18 @@ export const InstallModal = () => {
             title={result.name}
           >
             {result.message}
+            {result.file && (
+              <Text size="sm" mt={6}>
+                Fichier en cause :{" "}
+                <Code style={{ wordBreak: "break-all" }}>{result.file}</Code>
+              </Text>
+            )}
           </Alert>
         ))}
         {failed && (
           <Text size="sm">
-            Fermez cette fenêtre. Si une récupération est nécessaire, elle sera
-            proposée au-dessus de votre bibliothèque.
+            Réessayez, ou fermez cette fenêtre. Si une récupération est
+            nécessaire, elle sera proposée au-dessus de votre bibliothèque.
           </Text>
         )}
         {running && (
@@ -150,6 +165,18 @@ export const InstallModal = () => {
         )}
         {!running && (
           <Group justify="flex-end">
+            {installation.retryCount > 0 && (
+              <Button
+                variant="light"
+                leftSection={<IconRefresh size={16} />}
+                disabled={busy}
+                onClick={() => void retry()}
+              >
+                {installation.retryCount > 1
+                  ? `Réessayer (${installation.retryCount} packs)`
+                  : "Réessayer"}
+              </Button>
+            )}
             <Button onClick={close}>Retour à mes histoires</Button>
           </Group>
         )}

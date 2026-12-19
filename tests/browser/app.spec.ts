@@ -1,4 +1,40 @@
 import { expect, test } from "@playwright/test";
+import JSZip from "jszip";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  "base64",
+);
+// A one-screen STUdio pack; without the image file the install fails on it.
+async function packZip(uuid: string, title: string, withImage = true) {
+  const zip = new JSZip();
+  zip.file(
+    "story.json",
+    JSON.stringify({
+      uuid,
+      title,
+      actionNodes: [{ id: "action", options: [uuid] }],
+      stageNodes: [
+        {
+          uuid,
+          image: "cover.png",
+          okTransition: null,
+          homeTransition: null,
+          controlSettings: {
+            wheel: true,
+            ok: true,
+            home: true,
+            pause: true,
+            autoplay: false,
+          },
+        },
+      ],
+    }),
+  );
+  zip.folder("assets");
+  if (withImage) zip.file("assets/cover.png", PNG);
+  return zip.generateAsync({ type: "base64" });
+}
 
 test("connect screen, theme, cancellation and narrow viewport", async ({
   page,
@@ -400,4 +436,57 @@ test("failed metadata save keeps the entered text and allows a retry", async ({
   await expect(
     page.getByRole("button", { name: "Enregistrer", exact: true }),
   ).toBeDisabled();
+});
+
+test("a failed install names the asset and retries the remaining packs", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const first = "00000000-0000-0000-0000-000000000021";
+  const archives = {
+    broken: await packZip(first, "Premier", false),
+    fixed: await packZip(first, "Premier"),
+    second: await packZip("00000000-0000-0000-0000-000000000022", "Second"),
+  };
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await page.evaluate((archives) => {
+    const file = (base64: string, name: string) =>
+      new File(
+        [Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))],
+        name,
+        { type: "application/zip" },
+      );
+    let attempts = 0;
+    // The first ZIP is broken on the first attempt only, like a file fixed on disk.
+    const first = {
+      kind: "file",
+      name: "premier.zip",
+      getFile: async () =>
+        file(attempts++ === 0 ? archives.broken : archives.fixed, "premier.zip"),
+    } as FileSystemFileHandle;
+    const second = {
+      kind: "file",
+      name: "second.zip",
+      getFile: async () => file(archives.second, "second.zip"),
+    } as FileSystemFileHandle;
+    window.showOpenFilePicker = async () => [first, second];
+  }, archives);
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Installation interrompue");
+  await expect(dialog).toContainText("Fichier en cause : assets/cover.png");
+  await expect(dialog).toContainText("1 pack(s) restant(s)");
+  await dialog.getByRole("button", { name: "Réessayer (2 packs)" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
+  await expect(dialog).toContainText("2 pack(s) installé(s).");
+  await expect(dialog.getByRole("button", { name: /Réessayer/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Retour à mes histoires" }).click();
+  await expect(page.locator(".pack-row")).toHaveCount(2);
+  expect(errors).toEqual([]);
 });

@@ -3,7 +3,7 @@ import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { resetInstallationState, state } from "./store";
 import { captureUsage } from "./usage";
-import { installPack } from "./utils/lunii/installPack";
+import { installPack, PackFileError } from "./utils/lunii/installPack";
 import {
   changePackPosition,
   getPackFirstRaster,
@@ -125,28 +125,31 @@ export const useRemovePackMutation = () => {
     onSettled: refresh,
   });
 };
-export const useInstallPack = () => {
+// ZIPs left over by the last failed install, kept for the retry button.
+let retryQueue: {
+  handle: FileSystemDirectoryHandle;
+  files: FileSystemFileHandle[];
+} | null = null;
+
+function useRunInstall() {
   const refresh = useRefreshDevice();
-  return async () => {
-    const handle = deviceHandle();
+  return async (
+    handle: FileSystemDirectoryHandle,
+    fileHandles: FileSystemFileHandle[],
+  ) => {
     const device = state.device.peek();
-    if (!device || state.isWriting.peek()) return;
+    if (!device) return;
     try {
-      const fileHandles = await window.showOpenFilePicker({
-        types: [{ accept: { "application/zip": [".zip"] } }],
-        multiple: true,
-      });
-      if (state.luniiHandle.peek() !== handle)
-        throw new Error("La Lunii a changé. Sélectionnez vos packs à nouveau.");
       await withDeviceWrite(handle, async () => {
         resetInstallationState();
+        retryQueue = null;
         const installation = state.installation;
         installation.isInstalling.set(true);
         installation.packInstallationProgress.totalCount.set(
           fileHandles.length,
         );
         try {
-          for (const fileHandle of fileHandles) {
+          for (const [index, fileHandle] of fileHandles.entries()) {
             const startedAt = performance.now();
             try {
               const { hasTitle, archiveSize } = await installPack(
@@ -173,7 +176,10 @@ export const useInstallPack = () => {
                 name: fileHandle.name,
                 status: "error",
                 message: errorMessage(error),
+                file: error instanceof PackFileError ? error.file : undefined,
               });
+              retryQueue = { handle, files: fileHandles.slice(index) };
+              installation.retryCount.set(fileHandles.length - index);
               break;
             }
           }
@@ -182,10 +188,49 @@ export const useInstallPack = () => {
         }
       });
     } catch (error) {
-      if (!isPickerCancelled(error)) showError(error);
+      showError(error);
     } finally {
       await refresh();
     }
+  };
+}
+export const useInstallPack = () => {
+  const run = useRunInstall();
+  return async () => {
+    const handle = deviceHandle();
+    if (!state.device.peek() || state.isWriting.peek()) return;
+    let fileHandles: FileSystemFileHandle[];
+    try {
+      fileHandles = await window.showOpenFilePicker({
+        types: [{ accept: { "application/zip": [".zip"] } }],
+        multiple: true,
+      });
+    } catch (error) {
+      if (!isPickerCancelled(error)) showError(error);
+      return;
+    }
+    if (state.luniiHandle.peek() !== handle) {
+      showError(
+        new Error("La Lunii a changé. Sélectionnez vos packs à nouveau."),
+      );
+      return;
+    }
+    await run(handle, fileHandles);
+  };
+};
+// Installs again the ZIP that failed and the ones that were not processed.
+export const useRetryInstall = () => {
+  const run = useRunInstall();
+  return async () => {
+    const queue = retryQueue;
+    if (!queue || state.isWriting.peek()) return;
+    if (state.luniiHandle.peek() !== queue.handle) {
+      showError(
+        new Error("La Lunii a changé. Sélectionnez vos packs à nouveau."),
+      );
+      return;
+    }
+    await run(queue.handle, queue.files);
   };
 };
 export const useSyncMetadataMutation = () => {

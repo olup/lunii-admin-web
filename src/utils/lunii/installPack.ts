@@ -27,6 +27,21 @@ import { DeviceV2, DeviceV3 } from "./deviceInfo";
 import { installPreparedPack } from "./transactions";
 import { PackMetadata, StudioPack } from "./types";
 
+// Names the asset inside the ZIP that could not be read or converted.
+export class PackFileError extends Error {
+  constructor(
+    readonly file: string,
+    cause: unknown,
+  ) {
+    super(
+      cause instanceof Error
+        ? cause.message
+        : "Ce fichier n’a pas pu être préparé.",
+      { cause },
+    );
+  }
+}
+
 export const installPack = async (
   archive: FileSystemFileHandle,
   device: DeviceV2 | DeviceV3,
@@ -68,6 +83,19 @@ export const installPack = async (
 
     // unzip the archive
     await unzip(file, zipDir);
+
+    const convertPackFile = async (
+      name: string,
+      convert: (file: File) => Promise<Uint8Array>,
+    ) => {
+      const path = "assets/" + name;
+      try {
+        const handle = await getFileHandleFromPath(zipDir, path);
+        return await convert(await handle.getFile());
+      } catch (error) {
+        throw new PackFileError(path, error);
+      }
+    };
 
     // read the pack.json
     const packJson = await readFileAsText(
@@ -161,14 +189,10 @@ export const installPack = async (
 
     // convert and write all images to bmp4
     for (const asset of imageAssetList) {
-      const handle = await getFileHandleFromPath(
-        zipDir,
-        "assets/" + asset.name,
-      );
-      const imageFile = await handle.getFile();
-
-      const bmpBlob = await convertImageToBmp4(imageFile);
-      const bmp = new Uint8Array(await bmpBlob.arrayBuffer());
+      const bmp = await convertPackFile(asset.name, async (imageFile) => {
+        const bmpBlob = await convertImageToBmp4(imageFile);
+        return new Uint8Array(await bmpBlob.arrayBuffer());
+      });
 
       const cipheredBmp = await encryptFirstBlock(bmp, encrypt);
 
@@ -198,13 +222,7 @@ export const installPack = async (
       }
 
       // otherwise convert the file
-      const handle = await getFileHandleFromPath(
-        zipDir,
-        "assets/" + asset.name,
-      );
-      const audioFile = await handle.getFile();
-
-      const mp3 = await convertAudioToMP3(audioFile);
+      const mp3 = await convertPackFile(asset.name, convertAudioToMP3);
       const cipheredMp3 = await encryptFirstBlock(mp3, encrypt);
 
       await writeFile(outDir, "sf/000/" + assetName, cipheredMp3, true);

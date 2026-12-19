@@ -19,8 +19,12 @@ export const state = observable({
       name: string;
       status: "success" | "error";
       message: string;
+      // Asset path inside the ZIP that caused the error, when known.
+      file?: string;
     }[],
     isInstalling: false,
+    // Number of ZIPs (the failed one and those after it) a retry would install.
+    retryCount: 0,
     packInstallationProgress: {
       totalCount: 0,
       doneCount: 0,
@@ -59,6 +63,7 @@ export const resetPackInstallationState = () => {
 export const resetInstallationState = () => {
   state.installation.set({
     results: [],
+    retryCount: 0,
     packInstallationProgress: {
       totalCount: 0,
       doneCount: 0,
