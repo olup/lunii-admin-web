@@ -165,16 +165,14 @@ export const InstallModal = () => {
         )}
         {!running && (
           <Group justify="flex-end">
-            {installation.retryCount > 0 && (
+            {installation.canRetry && (
               <Button
                 variant="light"
                 leftSection={<IconRefresh size={16} />}
                 disabled={busy}
                 onClick={() => void retry()}
               >
-                {installation.retryCount > 1
-                  ? `Réessayer (${installation.retryCount} packs)`
-                  : "Réessayer"}
+                Réessayer ce pack
               </Button>
             )}
             <Button onClick={close}>Retour à mes histoires</Button>

@@ -22,6 +22,13 @@ import { generateBinaryFromAssetIndex } from "../generators/asset";
 import { v2GenerateBtBinary, v3GenerateBtBinary } from "../generators/bt";
 import { generateLiBinary } from "../generators/li";
 import { generateNiBinary } from "../generators/ni";
+import {
+  availableTemporarySpace,
+  deviceSpaceMessage,
+  directorySize,
+  isOutOfSpace,
+  temporarySpaceMessage,
+} from "../storage";
 import { unzip } from "../zip";
 import { DeviceV2, DeviceV3 } from "./deviceInfo";
 import { installPreparedPack } from "./transactions";
@@ -72,9 +79,15 @@ export const installPack = async (
       await root.removeEntry(entry.name, { recursive: true });
     }
   }
+  // The extracted ZIP alone takes about as much space as the ZIP itself.
+  const available = await availableTemporarySpace();
+  if (available !== undefined && available < file.size) {
+    throw new Error(temporarySpaceMessage(available, file.size));
+  }
   const tempName = `lunii-install-${crypto.randomUUID()}`;
-  const tempDir = await root.getDirectoryHandle(tempName, { create: true });
+  let copying = false;
   try {
+    const tempDir = await root.getDirectoryHandle(tempName, { create: true });
     // Each attempt owns its staging directory, including after a tab crash.
     const zipDir = await tempDir.getDirectoryHandle("zip", { create: true });
     const outDir = await tempDir.getDirectoryHandle("output", {
@@ -242,10 +255,23 @@ export const installPack = async (
     console.log("Metadata was successfully generated");
 
     state.installation.step.set("COPYING");
-    await installPreparedPack(deviceHandle, metadata.uuid, outDir);
+    copying = true;
+    try {
+      await installPreparedPack(deviceHandle, metadata.uuid, outDir);
+    } catch (error) {
+      if (!isOutOfSpace(error)) throw error;
+      const packSize = await directorySize(outDir).catch(() => undefined);
+      throw new Error(deviceSpaceMessage(packSize), { cause: error });
+    }
 
     const hasTitle = typeof pack.title === "string" && pack.title.trim() !== "";
     return { hasTitle, archiveSize: file.size };
+  } catch (error) {
+    if (copying || !isOutOfSpace(error)) throw error;
+    throw new Error(
+      temporarySpaceMessage(await availableTemporarySpace(), file.size),
+      { cause: error },
+    );
   } finally {
     // clean
     await root.removeEntry(tempName, { recursive: true }).catch(() => {});

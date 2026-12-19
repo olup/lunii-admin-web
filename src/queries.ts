@@ -125,10 +125,10 @@ export const useRemovePackMutation = () => {
     onSettled: refresh,
   });
 };
-// ZIPs left over by the last failed install, kept for the retry button.
-let retryQueue: {
+// The ZIP whose install failed last, kept for the retry button.
+let retryTarget: {
   handle: FileSystemDirectoryHandle;
-  files: FileSystemFileHandle[];
+  file: FileSystemFileHandle;
 } | null = null;
 
 function useRunInstall() {
@@ -142,14 +142,14 @@ function useRunInstall() {
     try {
       await withDeviceWrite(handle, async () => {
         resetInstallationState();
-        retryQueue = null;
+        retryTarget = null;
         const installation = state.installation;
         installation.isInstalling.set(true);
         installation.packInstallationProgress.totalCount.set(
           fileHandles.length,
         );
         try {
-          for (const [index, fileHandle] of fileHandles.entries()) {
+          for (const fileHandle of fileHandles) {
             const startedAt = performance.now();
             try {
               const { hasTitle, archiveSize } = await installPack(
@@ -178,8 +178,8 @@ function useRunInstall() {
                 message: errorMessage(error),
                 file: error instanceof PackFileError ? error.file : undefined,
               });
-              retryQueue = { handle, files: fileHandles.slice(index) };
-              installation.retryCount.set(fileHandles.length - index);
+              retryTarget = { handle, file: fileHandle };
+              installation.canRetry.set(true);
               break;
             }
           }
@@ -218,19 +218,19 @@ export const useInstallPack = () => {
     await run(handle, fileHandles);
   };
 };
-// Installs again the ZIP that failed and the ones that were not processed.
+// Installs again only the ZIP that failed; the ones after it are left out.
 export const useRetryInstall = () => {
   const run = useRunInstall();
   return async () => {
-    const queue = retryQueue;
-    if (!queue || state.isWriting.peek()) return;
-    if (state.luniiHandle.peek() !== queue.handle) {
+    const target = retryTarget;
+    if (!target || state.isWriting.peek()) return;
+    if (state.luniiHandle.peek() !== target.handle) {
       showError(
         new Error("La Lunii a changé. Sélectionnez vos packs à nouveau."),
       );
       return;
     }
-    await run(queue.handle, queue.files);
+    await run(target.handle, [target.file]);
   };
 };
 export const useSyncMetadataMutation = () => {

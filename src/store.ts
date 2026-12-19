@@ -23,8 +23,8 @@ export const state = observable({
       file?: string;
     }[],
     isInstalling: false,
-    // Number of ZIPs (the failed one and those after it) a retry would install.
-    retryCount: 0,
+    // Whether the ZIP that failed can be installed again.
+    canRetry: false,
     packInstallationProgress: {
       totalCount: 0,
       doneCount: 0,
@@ -63,7 +63,7 @@ export const resetPackInstallationState = () => {
 export const resetInstallationState = () => {
   state.installation.set({
     results: [],
-    retryCount: 0,
+    canRetry: false,
     packInstallationProgress: {
       totalCount: 0,
       doneCount: 0,

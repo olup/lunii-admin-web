@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import JSZip from "jszip";
 
 const PNG = Buffer.from(
@@ -438,43 +438,52 @@ test("failed metadata save keeps the entered text and allows a retry", async ({
   ).toBeDisabled();
 });
 
-test("a failed install names the asset and retries the remaining packs", async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  const first = "00000000-0000-0000-0000-000000000021";
-  const archives = {
-    broken: await packZip(first, "Premier", false),
-    fixed: await packZip(first, "Premier"),
-    second: await packZip("00000000-0000-0000-0000-000000000022", "Second"),
-  };
-  await page.goto("/?demo=empty");
-  await expect(
-    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
-  ).toBeVisible();
-  await page.evaluate((archives) => {
+// Makes the file picker return these ZIPs. A ZIP given as a pair is broken on
+// the first read and fixed afterwards, like a file repaired on disk.
+async function pickZips(page: Page, zips: [string, string | [string, string]][]) {
+  await page.evaluate((zips) => {
     const file = (base64: string, name: string) =>
       new File(
         [Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))],
         name,
         { type: "application/zip" },
       );
-    let attempts = 0;
-    // The first ZIP is broken on the first attempt only, like a file fixed on disk.
-    const first = {
-      kind: "file",
-      name: "premier.zip",
-      getFile: async () =>
-        file(attempts++ === 0 ? archives.broken : archives.fixed, "premier.zip"),
-    } as FileSystemFileHandle;
-    const second = {
-      kind: "file",
-      name: "second.zip",
-      getFile: async () => file(archives.second, "second.zip"),
-    } as FileSystemFileHandle;
-    window.showOpenFilePicker = async () => [first, second];
-  }, archives);
+    const handles = zips.map(([name, archive]) => {
+      let reads = 0;
+      return {
+        kind: "file",
+        name,
+        getFile: async () =>
+          file(
+            typeof archive === "string" ? archive : archive[reads++ ? 1 : 0],
+            name,
+          ),
+      } as FileSystemFileHandle;
+    });
+    window.showOpenFilePicker = async () => handles;
+  }, zips);
+}
+
+test("a failed install names the asset and retries only that pack", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const first = "00000000-0000-0000-0000-000000000021";
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "premier.zip",
+      [await packZip(first, "Premier", false), await packZip(first, "Premier")],
+    ],
+    [
+      "second.zip",
+      await packZip("00000000-0000-0000-0000-000000000022", "Second"),
+    ],
+  ]);
   await page
     .getByRole("button", { name: "Installer des packs", exact: true })
     .click();
@@ -482,11 +491,88 @@ test("a failed install names the asset and retries the remaining packs", async (
   await expect(dialog).toContainText("Installation interrompue");
   await expect(dialog).toContainText("Fichier en cause : assets/cover.png");
   await expect(dialog).toContainText("1 pack(s) restant(s)");
-  await dialog.getByRole("button", { name: "Réessayer (2 packs)" }).click();
+  await dialog.getByRole("button", { name: "Réessayer ce pack" }).click();
   await expect(dialog).toContainText("Vos histoires sont prêtes");
-  await expect(dialog).toContainText("2 pack(s) installé(s).");
+  await expect(dialog).toContainText("1 pack(s) installé(s).");
+  await expect(dialog).toContainText("premier.zip");
+  await expect(dialog).not.toContainText("second.zip");
   await expect(dialog.getByRole("button", { name: /Réessayer/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Retour à mes histoires" }).click();
-  await expect(page.locator(".pack-row")).toHaveCount(2);
+  await expect(page.locator(".pack-row")).toHaveCount(1);
   expect(errors).toEqual([]);
+});
+
+test("an install stops early when the computer lacks space for temporary files", async ({
+  page,
+}) => {
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "pack.zip",
+      await packZip("00000000-0000-0000-0000-000000000031", "Pack"),
+    ],
+  ]);
+  await page.evaluate(() => {
+    const estimate = navigator.storage.estimate.bind(navigator.storage);
+    navigator.storage.estimate = async () => ({ quota: 100, usage: 0 });
+    (window as unknown as { restoreEstimate: () => void }).restoreEstimate =
+      () => (navigator.storage.estimate = estimate);
+  });
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(
+    "Pas assez d’espace sur cet ordinateur pour préparer ce pack.",
+  );
+  await page.evaluate(() =>
+    (window as unknown as { restoreEstimate: () => void }).restoreEstimate(),
+  );
+  await dialog.getByRole("button", { name: "Réessayer ce pack" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
+});
+
+test("a full Lunii during the copy is reported as a space problem", async ({
+  page,
+}) => {
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "pack.zip",
+      await packZip("00000000-0000-0000-0000-000000000041", "Pack"),
+    ],
+  ]);
+  await page.evaluate(async () => {
+    const { demoState: state } = await import(
+      /* @vite-ignore */ "/src/dev/fixture.ts"
+    );
+    const write = FileSystemWritableFileStream.prototype.write;
+    const target = window as unknown as { deviceFull: boolean };
+    target.deviceFull = true;
+    // Every write during the copy step targets the device.
+    FileSystemWritableFileStream.prototype.write = function (data) {
+      if (target.deviceFull && state.installation.step.peek() === "COPYING")
+        return Promise.reject(
+          new DOMException("Disk full", "QuotaExceededError"),
+        );
+      return write.call(this, data);
+    };
+  });
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("La Lunii n’a plus assez d’espace libre.");
+  await expect(dialog).toContainText("Ce pack occupe environ 1 Mo.");
+  await page.evaluate(() => {
+    (window as unknown as { deviceFull: boolean }).deviceFull = false;
+  });
+  await dialog.getByRole("button", { name: "Réessayer ce pack" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
 });
