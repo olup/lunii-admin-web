@@ -57,12 +57,18 @@ const FailurePanel = ({ failure }: { failure: FileFailure }) => (
   <Alert
     color="orange"
     icon={<IconAlertTriangle size={18} />}
-    title="Un fichier bloque l’installation"
+    title={
+      failure.asset
+        ? "Un fichier bloque l’installation"
+        : "L’installation est en pause"
+    }
   >
     <Text size="sm">{failure.message}</Text>
-    <Text size="sm" mt={6}>
-      Fichier en cause : <FilePath path={failure.asset} />
-    </Text>
+    {failure.asset && (
+      <Text size="sm" mt={6}>
+        Fichier en cause : <FilePath path={failure.asset} />
+      </Text>
+    )}
     <FfmpegDetails lines={failure.ffmpegLog} />
     <Group mt="sm" gap="xs">
       <Button
@@ -70,7 +76,7 @@ const FailurePanel = ({ failure }: { failure: FileFailure }) => (
         leftSection={<IconRefresh size={14} />}
         onClick={() => answerFileFailure("retry")}
       >
-        Réessayer ce fichier
+        {failure.asset ? "Réessayer ce fichier" : "Réessayer"}
       </Button>
       {failure.canSkip && (
         <Button

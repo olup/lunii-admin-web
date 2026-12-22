@@ -6,7 +6,11 @@ import {
   state,
 } from "../../store";
 import { encryptFirstBlock, v2CommonKey } from "../cipher";
-import { ConversionError, convertAudioToMP3 } from "../converters/audio";
+import {
+  AudioEngineError,
+  ConversionError,
+  convertAudioToMP3,
+} from "../converters/audio";
 import { convertImageToBmp4 } from "../converters/image";
 import { encryptAes } from "../crypto/aes";
 import { encryptXxtea } from "../crypto/xxtea";
@@ -115,20 +119,25 @@ export const installPack = async (
     ) => {
       const path = "assets/" + name;
       for (;;) {
-        let failure: PackFileError;
+        let failure: PackFileError | AudioEngineError;
         try {
           const handle = await getFileHandleFromPath(zipDir, path);
           return await convert(await handle.getFile());
         } catch (error) {
-          failure = new PackFileError(path, error);
+          failure =
+            error instanceof AudioEngineError
+              ? error
+              : new PackFileError(path, error);
           if (isOutOfSpace(error)) throw failure;
         }
         await refreshTemporarySpace();
+        // A missing engine says nothing about the file, so it must not be blamed or silenced.
+        const fileFailure = failure instanceof PackFileError ? failure : null;
         const choice = await askFileFailure({
-          asset: path,
+          asset: fileFailure?.asset,
           message: failure.message,
-          ffmpegLog: failure.ffmpegLog,
-          canSkip: placeholder !== undefined,
+          ffmpegLog: fileFailure?.ffmpegLog ?? [],
+          canSkip: !!fileFailure && placeholder !== undefined,
         });
         if (choice === "retry") continue;
         if (choice === "skip" && placeholder) {

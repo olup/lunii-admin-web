@@ -568,6 +568,43 @@ test("an audio file that cannot be converted can be replaced by silence", async 
   expect(errors).toEqual([]);
 });
 
+test("an unavailable audio engine pauses the install without blaming the file", async ({
+  page,
+}) => {
+  await page.route("**/cdn.jsdelivr.net/**", (route) => route.abort());
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "son.zip",
+      await packZip("00000000-0000-0000-0000-000000000061", "Son", true, {
+        name: "son.ogg",
+        data: "audio",
+      }),
+    ],
+  ]);
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const panel = dialog.getByRole("alert").filter({
+    hasText: "L’installation est en pause",
+  });
+  await expect(panel).toContainText("Le moteur audio est indisponible.");
+  await expect(panel).not.toContainText("Fichier en cause");
+  await expect(
+    panel.getByRole("button", { name: "Remplacer par un silence" }),
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "Réessayer", exact: true }).click();
+  await expect(panel).toContainText("Le moteur audio est indisponible.");
+  await panel.getByRole("button", { name: "Annuler ce pack" }).click();
+  await expect(dialog).toContainText("Installation interrompue");
+  await expect(dialog).toContainText("Le moteur audio est indisponible.");
+  await expect(dialog).not.toContainText("Fichier en cause");
+});
+
 test("an install stops early when the computer lacks space for temporary files", async ({
   page,
 }) => {

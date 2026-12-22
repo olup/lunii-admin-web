@@ -4,7 +4,7 @@ import { DeviceV2, DeviceV3 } from "./utils/lunii/deviceInfo";
 import type { TemporarySpace } from "./utils/storage";
 
 export type FileFailure = {
-  asset: string;
+  asset?: string;
   message: string;
   ffmpegLog: string[];
   canSkip: boolean;

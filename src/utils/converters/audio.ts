@@ -4,6 +4,8 @@ import { cleanMp3Header } from "../mp3";
 
 const STALL_TIMEOUT_MS = 5 * 60_000;
 
+export class AudioEngineError extends Error {}
+
 let ready: Promise<FFmpeg> | undefined;
 async function deadline<T>(
   task: Promise<T>,
@@ -96,8 +98,8 @@ async function loadFFmpeg() {
       controller.abort();
       ffmpeg.terminate();
       ready = undefined;
-      throw new Error(
-        "Le moteur audio est indisponible. Vérifiez votre connexion puis relancez l’installation.",
+      throw new AudioEngineError(
+        "Le moteur audio est indisponible. Vérifiez votre connexion, puis réessayez.",
         { cause: error },
       );
     } finally {
