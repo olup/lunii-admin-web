@@ -21,7 +21,7 @@ pnpm build               # tsc && vite build
 ```
 
 - Run a single unit test with `pnpm vitest run tests/reliability.test.ts -t "<test name>"`, and a single browser test with `pnpm exec playwright test -g "<test name>"`.
-- The browser tests need Chromium (`pnpm exec playwright install chromium`). `test:production` downloads the pinned FFmpeg core from jsDelivr, so it needs network access.
+- The browser tests need Chromium (`pnpm exec playwright install chromium`). The audio tests in `test:browser` and `test:production` download the pinned FFmpeg core from jsDelivr, so they need network access.
 - In dev only, `/?demo=1` opens a sample library and `/?demo=empty` an empty one (`src/dev/fixture.ts`, which uses OPFS). The browser tests rely on these fixtures. They are not in production builds.
 - `vite.config.ts` runs `git rev-parse --short HEAD` at build time to define `__COMMIT_HASH__`, so builds must run inside the git checkout.
 
