@@ -125,11 +125,6 @@ export const useRemovePackMutation = () => {
     onSettled: refresh,
   });
 };
-let retryTarget: {
-  handle: FileSystemDirectoryHandle;
-  files: FileSystemFileHandle[];
-} | null = null;
-
 function useRunInstall() {
   const refresh = useRefreshDevice();
   return async (
@@ -148,14 +143,13 @@ function useRunInstall() {
               .peek()
               .filter((result) => result.status === "success"),
           );
-          installation.canRetry.set(false);
+          installation.retry.set(null);
         } else {
           resetInstallationState();
           installation.packInstallationProgress.totalCount.set(
             fileHandles.length,
           );
         }
-        retryTarget = null;
         installation.isInstalling.set(true);
         try {
           for (const [index, fileHandle] of fileHandles.entries()) {
@@ -188,8 +182,10 @@ function useRunInstall() {
                 ffmpegLog:
                   error instanceof PackFileError ? error.ffmpegLog : undefined,
               });
-              retryTarget = { handle, files: fileHandles.slice(index) };
-              installation.canRetry.set(true);
+              installation.retry.set({
+                handle,
+                files: fileHandles.slice(index),
+              });
               break;
             }
           }
@@ -231,7 +227,7 @@ export const useInstallPack = () => {
 export const useRetryInstall = () => {
   const run = useRunInstall();
   return async () => {
-    const target = retryTarget;
+    const target = state.installation.retry.peek();
     if (!target || state.isWriting.peek()) return;
     if (state.luniiHandle.peek() !== target.handle) {
       showError(

@@ -261,7 +261,7 @@ export const InstallModal = () => {
         )}
         {!running && (
           <Group justify="flex-end">
-            {installation.canRetry && (
+            {installation.retry && (
               <Button
                 variant="light"
                 leftSection={<IconRefresh size={16} />}

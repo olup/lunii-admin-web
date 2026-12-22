@@ -33,7 +33,10 @@ export const state = observable({
       replacedBySilence?: string[];
     }[],
     isInstalling: false,
-    canRetry: false,
+    retry: null as {
+      handle: FileSystemDirectoryHandle;
+      files: FileSystemFileHandle[];
+    } | null,
     fileFailure: null as FileFailure | null,
     temporarySpace: null as TemporarySpace | null,
     packInstallationProgress: {
@@ -75,7 +78,7 @@ export const resetPackInstallationState = () => {
 export const resetInstallationState = () => {
   state.installation.set({
     results: [],
-    canRetry: false,
+    retry: null,
     fileFailure: null,
     temporarySpace: null,
     packInstallationProgress: {
