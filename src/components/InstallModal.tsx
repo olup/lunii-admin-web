@@ -35,7 +35,7 @@ const FilePath = ({ path }: { path: string }) => (
 
 const SpaceLine = ({ space }: { space: TemporarySpace | null }) =>
   space && (
-    <Text size="xs" c="dimmed">
+    <Text size="xs" c="dimmed" mt="sm">
       Espace disponible pour les fichiers temporaires :{" "}
       {formatMiB(space.available)} (utilisé : {formatMiB(space.used)})
     </Text>
@@ -183,9 +183,7 @@ export const InstallModal = () => {
                   animated
                 />
               )}
-              <Text component="div" mt="sm">
-                <SpaceLine space={installation.temporarySpace} />
-              </Text>
+              <SpaceLine space={installation.temporarySpace} />
             </>
           ) : (
             <Text c="dimmed">

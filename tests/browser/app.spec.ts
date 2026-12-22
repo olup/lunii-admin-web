@@ -502,7 +502,6 @@ test("a failing file pauses the install until it is retried or the pack is cance
   await expect(dialog).toContainText(
     "Espace disponible pour les fichiers temporaires",
   );
-  // Images have no placeholder, so only retry and cancel are offered.
   await expect(
     panel.getByRole("button", { name: "Remplacer par un silence" }),
   ).toHaveCount(0);

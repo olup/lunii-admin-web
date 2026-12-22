@@ -21,7 +21,7 @@ export const isMissingFile = (error: unknown) =>
 
 export type TemporarySpace = { available: number; used: number };
 
-// OPFS usage and remaining quota; Chrome derives the quota from the computer's free disk space.
+// Chrome derives the OPFS quota from the computer's free disk space.
 export async function temporarySpace(): Promise<TemporarySpace | undefined> {
   try {
     const { quota, usage } = await navigator.storage.estimate();

@@ -93,7 +93,7 @@ export const installPack = async (
       await root.removeEntry(entry.name, { recursive: true });
     }
   }
-  // The extracted ZIP alone takes about as much space as the ZIP itself.
+  // Lower bound: the extracted files take at least the ZIP's size.
   const available = await availableTemporarySpace();
   if (available !== undefined && available < file.size) {
     throw new Error(temporarySpaceMessage(available, file.size));
@@ -108,7 +108,6 @@ export const installPack = async (
       create: true,
     });
 
-    // unzip the archive
     await unzip(file, zipDir);
     await refreshTemporarySpace();
 
@@ -246,7 +245,6 @@ export const installPack = async (
 
     state.installation.step.set("IMAGES");
 
-    // convert and write all images to bmp4
     for (const asset of imageAssetList) {
       const bmp = await convertPackFile(asset.name, async (imageFile) => {
         const bmpBlob = await convertImageToBmp4(imageFile);
@@ -257,7 +255,6 @@ export const installPack = async (
 
       const assetName = asset.position.toString().padStart(8, "0");
       await writeFile(outDir, "rf/000/" + assetName, cipheredBmp, true);
-      // await writeFile(outDir, "rf/000/" + assetName + "-debug.bmp", bmp, true); // debug
       await refreshTemporarySpace();
     }
     console.log("All images were successfully converted to bmp4");
@@ -281,7 +278,6 @@ export const installPack = async (
         continue;
       }
 
-      // otherwise convert the file
       const mp3 = await convertPackFile(
         asset.name,
         convertAudioToMP3,
@@ -325,7 +321,6 @@ export const installPack = async (
       { cause: error },
     );
   } finally {
-    // clean
     await root.removeEntry(tempName, { recursive: true }).catch(() => {});
     console.log("Temporary files were successfully removed");
     resetPackInstallationState();

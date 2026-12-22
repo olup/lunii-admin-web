@@ -173,14 +173,14 @@ function useRunInstall() {
                 installation.packInstallationProgress.doneCount.peek() + 1,
               );
             } catch (error) {
+              const fileError =
+                error instanceof PackFileError ? error : undefined;
               installation.results.push({
                 name: fileHandle.name,
                 status: "error",
                 message: errorMessage(error),
-                failedAsset:
-                  error instanceof PackFileError ? error.asset : undefined,
-                ffmpegLog:
-                  error instanceof PackFileError ? error.ffmpegLog : undefined,
+                failedAsset: fileError?.asset,
+                ffmpegLog: fileError?.ffmpegLog,
               });
               installation.retry.set({
                 handle,
