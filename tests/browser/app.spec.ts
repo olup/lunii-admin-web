@@ -513,12 +513,12 @@ test("a failing file pauses the install until it is retried or the pack is cance
   await expect(dialog).toContainText("1 pack(s) restant(s)");
   await dialog.getByRole("button", { name: "Réessayer ce pack" }).click();
   await expect(dialog).toContainText("Vos histoires sont prêtes");
-  await expect(dialog).toContainText("1 pack(s) installé(s).");
+  await expect(dialog).toContainText("2 pack(s) installé(s).");
   await expect(dialog).toContainText("premier.zip");
-  await expect(dialog).not.toContainText("second.zip");
+  await expect(dialog).toContainText("second.zip");
   await expect(dialog.getByRole("button", { name: /Réessayer/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Retour à mes histoires" }).click();
-  await expect(page.locator(".pack-row")).toHaveCount(1);
+  await expect(page.locator(".pack-row")).toHaveCount(2);
   expect(errors).toEqual([]);
 });
 

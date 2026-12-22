@@ -127,7 +127,7 @@ export const useRemovePackMutation = () => {
 };
 let retryTarget: {
   handle: FileSystemDirectoryHandle;
-  file: FileSystemFileHandle;
+  files: FileSystemFileHandle[];
 } | null = null;
 
 function useRunInstall() {
@@ -135,28 +135,34 @@ function useRunInstall() {
   return async (
     handle: FileSystemDirectoryHandle,
     fileHandles: FileSystemFileHandle[],
+    resuming = false,
   ) => {
     const device = state.device.peek();
     if (!device) return;
     try {
       await withDeviceWrite(handle, async () => {
-        resetInstallationState();
-        retryTarget = null;
         const installation = state.installation;
+        if (resuming) {
+          installation.results.set(
+            installation.results
+              .peek()
+              .filter((result) => result.status === "success"),
+          );
+          installation.canRetry.set(false);
+        } else {
+          resetInstallationState();
+          installation.packInstallationProgress.totalCount.set(
+            fileHandles.length,
+          );
+        }
+        retryTarget = null;
         installation.isInstalling.set(true);
-        installation.packInstallationProgress.totalCount.set(
-          fileHandles.length,
-        );
         try {
-          for (const fileHandle of fileHandles) {
+          for (const [index, fileHandle] of fileHandles.entries()) {
             const startedAt = performance.now();
             try {
               const { hasTitle, archiveSize, replacedBySilence } =
-                await installPack(
-                fileHandle,
-                device,
-                handle,
-              );
+                await installPack(fileHandle, device, handle);
               captureUsage("lunii_pack_installed", {
                 device_generation: device.version,
                 has_pack_title: hasTitle,
@@ -182,7 +188,7 @@ function useRunInstall() {
                 ffmpegLog:
                   error instanceof PackFileError ? error.ffmpegLog : undefined,
               });
-              retryTarget = { handle, file: fileHandle };
+              retryTarget = { handle, files: fileHandles.slice(index) };
               installation.canRetry.set(true);
               break;
             }
@@ -233,7 +239,7 @@ export const useRetryInstall = () => {
       );
       return;
     }
-    await run(target.handle, [target.file]);
+    await run(target.handle, target.files, true);
   };
 };
 export const useSyncMetadataMutation = () => {
