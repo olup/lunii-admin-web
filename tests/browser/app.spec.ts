@@ -497,6 +497,7 @@ test("a failing file pauses the install until it is retried or the pack is cance
   const panel = dialog.getByRole("alert").filter({
     hasText: "Un fichier bloque l’installation",
   });
+  await expect(panel).toContainText("Ce fichier est absent du ZIP.");
   await expect(panel).toContainText("Fichier en cause : assets/cover.png");
   await expect(dialog).toContainText(
     "Espace disponible pour les fichiers temporaires",

@@ -3,15 +3,21 @@ const MiB = 1024 * 1024;
 export const formatMiB = (bytes: number) =>
   `${Math.max(1, Math.ceil(bytes / MiB)).toLocaleString("fr-FR")} Mo`;
 
-export function isOutOfSpace(error: unknown) {
+function causedBy(error: unknown, domExceptionName: string) {
   let current = error;
   for (let depth = 0; current && depth < 10; depth++) {
-    if (current instanceof DOMException && current.name === "QuotaExceededError")
+    if (current instanceof DOMException && current.name === domExceptionName)
       return true;
     current = current instanceof Error ? current.cause : undefined;
   }
   return false;
 }
+
+export const isOutOfSpace = (error: unknown) =>
+  causedBy(error, "QuotaExceededError");
+
+export const isMissingFile = (error: unknown) =>
+  causedBy(error, "NotFoundError");
 
 export type TemporarySpace = { available: number; used: number };
 

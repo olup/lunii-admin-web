@@ -34,6 +34,7 @@ import {
   availableTemporarySpace,
   deviceSpaceMessage,
   directorySize,
+  isMissingFile,
   isOutOfSpace,
   temporarySpace,
   temporarySpaceMessage,
@@ -127,7 +128,14 @@ export const installPack = async (
           failure =
             error instanceof AudioEngineError
               ? error
-              : new PackFileError(path, error);
+              : new PackFileError(
+                  path,
+                  isMissingFile(error)
+                    ? new Error("Ce fichier est absent du ZIP.", {
+                        cause: error,
+                      })
+                    : error,
+                );
           if (isOutOfSpace(error)) throw failure;
         }
         await refreshTemporarySpace();

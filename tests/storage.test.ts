@@ -5,6 +5,7 @@ import {
   deviceSpaceMessage,
   directorySize,
   formatMiB,
+  isMissingFile,
   isOutOfSpace,
   temporarySpaceMessage,
 } from "../src/utils/storage";
@@ -19,6 +20,13 @@ describe("storage space", () => {
       false,
     );
     expect(isOutOfSpace(new Error("Disk full"))).toBe(false);
+  });
+  it("recognizes a missing file through wrapped errors", () => {
+    const missing = new DOMException("Missing", "NotFoundError");
+    expect(isMissingFile(new Error("assets", { cause: missing }))).toBe(true);
+    expect(isMissingFile(new DOMException("Quota", "QuotaExceededError"))).toBe(
+      false,
+    );
   });
   it("adds up the size of a prepared pack", async () => {
     const dir = new MemoryDirectory("prepared");
