@@ -2,7 +2,8 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { state } from "../../store";
 import { cleanMp3Header } from "../mp3";
 
-const STALL_TIMEOUT_MS = 5 * 60_000;
+const STALL_TIMEOUT_MINUTES = 5;
+const LOG_LINES = 12;
 
 export class AudioEngineError extends Error {}
 
@@ -147,8 +148,6 @@ export class ConversionError extends Error {
   }
 }
 
-const LOG_LINES = 12;
-
 export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
   const bytes = new Uint8Array(await inputFile.arrayBuffer());
   const isMp3 =
@@ -168,10 +167,10 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
         ffmpeg.terminate();
         reject(
           new Error(
-            "FFmpeg n’a montré aucune activité pendant cinq minutes.",
+            `FFmpeg n’a montré aucune activité pendant ${STALL_TIMEOUT_MINUTES} minutes.`,
           ),
         );
-      }, STALL_TIMEOUT_MS);
+      }, STALL_TIMEOUT_MINUTES * 60_000);
     };
     renew();
   });
