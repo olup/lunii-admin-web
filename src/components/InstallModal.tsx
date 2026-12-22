@@ -2,7 +2,6 @@ import {
   Alert,
   Badge,
   Button,
-  Code,
   Group,
   Modal,
   Progress,
@@ -11,27 +10,17 @@ import {
   Title,
 } from "@mantine/core";
 import {
-  IconAlertTriangle,
   IconCheck,
   IconDeviceGamepad2,
   IconRefresh,
-  IconVolumeOff,
   IconX,
 } from "@tabler/icons-react";
 import { useState } from "react";
 import { useRetryInstall } from "../queries";
-import {
-  answerFileFailure,
-  type FileFailure,
-  resetInstallationState,
-  state,
-} from "../store";
+import { resetInstallationState, state } from "../store";
 import { formatMiB, type TemporarySpace } from "../utils/storage";
+import { FailurePanel, FfmpegDetails, FilePath } from "./InstallFailure";
 import { TetrisBox } from "./Tetris";
-
-const FilePath = ({ path }: { path: string }) => (
-  <Code style={{ wordBreak: "break-all" }}>{path}</Code>
-);
 
 const SpaceLine = ({ space }: { space: TemporarySpace | null }) =>
   space && (
@@ -41,64 +30,6 @@ const SpaceLine = ({ space }: { space: TemporarySpace | null }) =>
     </Text>
   );
 
-const FfmpegDetails = ({ lines }: { lines?: string[] }) =>
-  !!lines?.length && (
-    <details style={{ marginTop: 8 }}>
-      <summary style={{ cursor: "pointer", fontSize: 14 }}>
-        Dernières lignes de FFmpeg
-      </summary>
-      <Code block mt={6} style={{ whiteSpace: "pre-wrap" }}>
-        {lines.join("\n")}
-      </Code>
-    </details>
-  );
-
-const FailurePanel = ({ failure }: { failure: FileFailure }) => (
-  <Alert
-    color="orange"
-    icon={<IconAlertTriangle size={18} />}
-    title={
-      failure.asset
-        ? "Un fichier bloque l’installation"
-        : "L’installation est en pause"
-    }
-  >
-    <Text size="sm">{failure.message}</Text>
-    {failure.asset && (
-      <Text size="sm" mt={6}>
-        Fichier en cause : <FilePath path={failure.asset} />
-      </Text>
-    )}
-    <FfmpegDetails lines={failure.ffmpegLog} />
-    <Group mt="sm" gap="xs">
-      <Button
-        size="xs"
-        leftSection={<IconRefresh size={14} />}
-        onClick={() => answerFileFailure("retry")}
-      >
-        {failure.asset ? "Réessayer ce fichier" : "Réessayer"}
-      </Button>
-      {failure.canSkip && (
-        <Button
-          size="xs"
-          variant="light"
-          leftSection={<IconVolumeOff size={14} />}
-          onClick={() => answerFileFailure("skip")}
-        >
-          Remplacer par un silence
-        </Button>
-      )}
-      <Button
-        size="xs"
-        variant="subtle"
-        color="red"
-        onClick={() => answerFileFailure("cancel")}
-      >
-        Annuler ce pack
-      </Button>
-    </Group>
-  </Alert>
-);
 const labels: Record<string, string> = {
   AUDIO_ENGINE: "Téléchargement et démarrage du moteur audio…",
   UNZIPPING: "Ouverture du fichier ZIP",
