@@ -15,11 +15,13 @@ A browser based tool to manage Lunii devices.
 
 ## Porcupine usage events
 
-To enable usage events on Cloudflare Pages, set `VITE_PORCUPINE_BROWSER_KEY` to the Lunii project's public ingestion key at build time. The app sends events to `https://api.getporcupine.eu/ingest/v1/events`.
+To enable usage events on Cloudflare Pages, set `VITE_PORCUPINE_BROWSER_KEY` to the Lunii project's public ingestion key at build time. The app sends events to `https://api.getporcupine.eu/batch/` and evaluates flags at `/flags/`.
 
-Events count app opens, device connection attempts and successes, pack installs, removals and moves, and metadata syncs. When browser storage is available, `posthog-js` supplies a random browser ID, a session ID, and its standard event properties. Capture starts on app load. Requests omit cookies and the HTTP `Referer` header, and disable Porcupine's GeoIP lookup. Clearing browser storage resets the browser ID. Browsers that block storage still send aggregate usage events without IDs.
+Events count app opens, device connection attempts and successes, pack installs, removals and moves, and metadata syncs. When browser storage is available, Lunii stores a random browser ID and a session ID in local storage. Sessions renew after 30 minutes of inactivity or 24 hours. Capture starts on app load. Requests omit cookies and the HTTP `Referer` header, and disable Porcupine's GeoIP lookup. Clearing browser storage resets the browser ID. Browsers that block storage still send aggregate usage events without IDs through `/ingest/v1/events`.
 
-The `demo` flag sets the homepage tint. When the homepage uses an evaluated value, PostHog JS can send `$feature_flag_called`. Usage events captured after evaluation can also carry `$feature/demo` and `$active_feature_flags`.
+Lunii enables all built-in events in the pinned browser SDK. These include page views and exits, clicks, form changes, clipboard gestures and Web Vitals. Browser context includes page and referrer paths, campaign tags, device and browser details, and active flags. Interaction events report element structure with text and attributes masked throughout the app. Form values and clipboard contents are excluded. When storage is blocked, SDK events can still carry temporary IDs.
+
+The `demo` flag sets the homepage tint. When the homepage uses an evaluated value, `@getporcupine/browser` can send `$feature_flag_called`. Usage events captured after evaluation can also carry `$feature/demo` and `$active_feature_flags`.
 
 In Porcupine, filter to `starts_with(event, 'lunii_')` before counting distinct nonempty `distinct_id` values for browsers or grouping by `json_extract_string(context, '$.session_id')` for visits. This keeps the pseudonymous IDs from error reports out of usage counts. Historical usage events captured without IDs only contribute to event totals.
 
@@ -27,7 +29,7 @@ Pack install events record whether the ZIP has a title, its size rounded up in M
 
 ## Porcupine browser errors
 
-The existing `VITE_PORCUPINE_BROWSER_KEY` also enables browser error capture. PostHog JS captures uncaught errors and unhandled promise rejections. Lunii sends error types, stack positions in the app's JavaScript assets, and the build's short Git SHA. It drops free-form messages and local file paths before sending. Error capture works even when browser storage is blocked.
+The existing `VITE_PORCUPINE_BROWSER_KEY` also enables browser error capture. `@getporcupine/browser` captures uncaught errors, unhandled promise rejections and `console.error` calls. Lunii sends error types, stack positions in the app's JavaScript assets, and the build's short Git SHA. It drops free-form messages and local file paths before sending. Error capture works even when browser storage is blocked.
 
 For readable stacks, upload source maps with the same short Git SHA and the URL corresponding to your build output. Keep the maps private. [Porcupine error tracking guide](https://github.com/olup/porcupine/blob/v0.23.0/docs/error-tracking.md)
 

@@ -1,142 +1,90 @@
-import posthog from "posthog-js/no-external";
-import type { CaptureResult } from "posthog-js/no-external";
-import "posthog-js/dist/exception-autocapture.js";
+import { createClient } from "@getporcupine/browser";
 import { publicExceptions } from "./error-reporting";
 import type { UsageEvent } from "./usage-events";
 
 const browserKey: string | undefined = import.meta.env.VITE_PORCUPINE_BROWSER_KEY;
 const ingestionOrigin = "https://api.getporcupine.eu";
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-function send(path: string, headers: Record<string, string>, body: Record<string, unknown>) {
-  void fetch(`${ingestionOrigin}${path}`, {
-    method: "POST",
-    headers,
-    credentials: "omit",
-    referrerPolicy: "no-referrer",
-    keepalive: true,
-    body: JSON.stringify(body),
-  }).catch(() => {
-    // A metrics failure must not interrupt the app.
-  });
-}
-
-function sendUsage(name: string, properties?: Record<string, unknown>, actorId?: string, sessionId?: string) {
-  if (!browserKey) return;
-
-  send("/ingest/v1/events", { "Content-Type": "application/json", "X-Porcupine-Key": browserKey }, {
-    type: "track",
-    name,
-    actor_id: actorId,
-    properties,
-    context: { geoip_disable: true, session_id: sessionId },
-  });
-}
-
-function sendPostHogEvent(
-  { event, uuid, timestamp }: CaptureResult,
-  distinctId: string,
-  properties: Record<string, unknown>,
-) {
-  if (!browserKey) return;
-  send("/batch/", { "Content-Type": "text/plain" }, {
-    api_key: browserKey,
-    sent_at: new Date().toISOString(),
-    batch: [{
-      event,
-      distinct_id: distinctId,
-      timestamp,
-      uuid,
-      properties: { ...properties, $geoip_disable: true },
-    }],
-  });
-}
-
-function sendException(event: CaptureResult) {
-  const exceptions = publicExceptions(event.properties.$exception_list, window.location.origin);
-  if (exceptions.length === 0) return;
-  sendPostHogEvent(event, "$posthog_cookieless", {
-    $exception_list: exceptions,
-    $exception_build_id: __COMMIT_HASH__.trim(),
-  });
-}
-
-function hasBrowserStorage() {
-  // The SDK can fall back to cookies when web storage is unavailable.
+function browserIdentity() {
   try {
-    for (const storage of [window.localStorage, window.sessionStorage]) {
-      storage.setItem("lunii_usage_storage_probe", "1");
-      storage.removeItem("lunii_usage_storage_probe");
-    }
-    return true;
+    window.sessionStorage.setItem("lunii_usage_storage_probe", "1");
+    window.sessionStorage.removeItem("lunii_usage_storage_probe");
+    const storage = window.localStorage;
+    // Keep an existing anonymous ID across the SDK migration.
+    const previous = storage.getItem("lunii_browser_id") ??
+      JSON.parse(storage.getItem("ph_lunii_usage") ?? "null")?.distinct_id;
+    const id = typeof previous === "string" && uuid.test(previous) ? previous : crypto.randomUUID();
+    storage.setItem("lunii_browser_id", id);
+    return id;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-const storageAvailable = Boolean(browserKey && hasBrowserStorage());
-const sdkFetchOptions = {
-  cache: "no-store",
-  credentials: "omit",
-  referrerPolicy: "no-referrer",
-} satisfies RequestInit;
-const analytics = browserKey ? posthog.init(browserKey, {
-  api_host: ingestionOrigin,
-  fetch_options: sdkFetchOptions,
-  persistence: storageAvailable ? "localStorage" : "memory",
-  persistence_name: "lunii_usage",
-  opt_out_capturing_persistence_type: "localStorage",
-  cross_subdomain_cookie: false,
-  person_profiles: "never",
-  autocapture: false,
-  capture_exceptions: true,
-  capture_pageview: false,
-  capture_pageleave: false,
-  capture_dead_clicks: false,
-  capture_performance: false,
-  capture_heatmaps: false,
-  disable_session_recording: true,
-  disable_surveys: true,
-  disable_compression: true,
-  flag_keys: ["demo"],
-  remote_config_refresh_interval_ms: 0,
-  save_referrer: false,
-  save_campaign_params: false,
-  ip: false,
-  before_send: (event) => {
-    if (event?.event === "$exception") {
-      sendException(event);
-      return null;
+function sessionId() {
+  try {
+    const now = Date.now();
+    const storage = window.localStorage;
+    const session = JSON.parse(storage.getItem("lunii_session") ?? "null");
+    if (typeof session?.id === "string" && uuid.test(session.id) &&
+        now - session.last < 30 * 60_000 && now - session.start < 24 * 60 * 60_000) {
+      storage.setItem("lunii_session", JSON.stringify({ ...session, last: now }));
+      return session.id;
     }
-    if (event?.event === "$feature_flag_called") {
-      const { distinct_id } = event.properties;
-      if (typeof distinct_id === "string") sendPostHogEvent(event, distinct_id, event.properties);
-      return null;
-    }
-    if (!event?.event.startsWith("lunii_")) return null;
+    const id = crypto.randomUUID();
+    storage.setItem("lunii_session", JSON.stringify({ id, start: now, last: now }));
+    return id;
+  } catch {
+    return undefined;
+  }
+}
 
-    const { distinct_id, $session_id, ...properties } = event.properties;
+function startAnalytics(key: string) {
+  try {
+    const browserId = browserIdentity();
+    const analytics = createClient(key, {
+      api_host: ingestionOrigin,
+      builtInEvents: "all",
+      context: true,
+      capture_console_errors: true,
+      // Pack titles, device names and local filenames can appear throughout the UI.
+      dom: { maskText: true, maskAttributes: true },
+      build_id: __COMMIT_HASH__.trim(),
+      feature_flags: { distinct_id: browserId, flag_keys: ["demo"] },
+      beforeSend(event, properties) {
+        if (event === "$exception") {
+          const exceptions = publicExceptions(properties.$exception_list, window.location.origin);
+          return {
+            $exception_list: exceptions.length ? exceptions : [{ type: "Error" }],
+            $exception_source: properties.$exception_source,
+            $exception_handled: properties.$exception_handled,
+            $exception_build_id: properties.$exception_build_id,
+            $geoip_disable: true,
+          };
+        }
+        return { ...properties, $session_id: browserId ? sessionId() : undefined, $geoip_disable: true };
+      },
+    });
+    return { analytics, browserId };
+  } catch {
+    // Invalid configuration or an unsupported browser must not prevent startup.
+    return undefined;
+  }
+}
 
-    // Use the native transport so every request omits credentials and referrers.
-    sendUsage(
-      event.event,
-      properties,
-      typeof distinct_id === "string" ? distinct_id : undefined,
-      typeof $session_id === "string" ? $session_id : undefined,
-    );
-    return null;
-  },
-}) : undefined;
+const { analytics, browserId } = (browserKey && startAnalytics(browserKey)) || {};
 
 export function subscribeToFeatureFlags(notify: () => void) {
   return analytics?.onFeatureFlags(notify) ?? (() => {});
 }
 
 export function getHomepageFlag() {
-  return analytics?.getFeatureFlag("demo", { fresh: true, send_event: false });
+  return analytics?.getFeatureFlag("demo", { send_event: false });
 }
 
 export function captureHomepageFlagExposure() {
-  analytics?.getFeatureFlag("demo", { fresh: true });
+  analytics?.getFeatureFlag("demo");
 }
 
 export function homepageColorForFlag(flag: ReturnType<typeof getHomepageFlag>) {
@@ -146,9 +94,21 @@ export function homepageColorForFlag(flag: ReturnType<typeof getHomepageFlag>) {
 }
 
 export function captureUsage(...[name, properties]: UsageEvent) {
-  if (storageAvailable && analytics) {
+  if (!browserKey || !analytics) return;
+  if (browserId) {
     analytics.capture(name, properties);
-  } else {
-    sendUsage(name, properties);
+    return;
   }
+
+  // SDK batches always carry an ID. Keep blocked-storage usage anonymous.
+  void fetch(ingestionOrigin + "/ingest/v1/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Porcupine-Key": browserKey },
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    keepalive: true,
+    body: JSON.stringify({ type: "track", name, properties, context: { geoip_disable: true } }),
+  }).catch(() => {
+    // A metrics failure must not interrupt the app.
+  });
 }
