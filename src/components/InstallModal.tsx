@@ -9,10 +9,27 @@ import {
   Text,
   Title,
 } from "@mantine/core";
-import { IconCheck, IconDeviceGamepad2, IconX } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconDeviceGamepad2,
+  IconRefresh,
+  IconX,
+} from "@tabler/icons-react";
 import { useState } from "react";
+import { useRetryInstall } from "../queries";
 import { resetInstallationState, state } from "../store";
+import { formatMiB, type TemporarySpace } from "../utils/storage";
+import { FailurePanel, FfmpegDetails, FilePath } from "./InstallFailure";
 import { TetrisBox } from "./Tetris";
+
+const SpaceLine = ({ space }: { space: TemporarySpace | null }) =>
+  space && (
+    <Text size="xs" c="dimmed" mt="sm">
+      Espace disponible pour les fichiers temporaires :{" "}
+      {formatMiB(space.available)} (utilisé : {formatMiB(space.used)})
+    </Text>
+  );
+
 const labels: Record<string, string> = {
   AUDIO_ENGINE: "Téléchargement et démarrage du moteur audio…",
   UNZIPPING: "Ouverture du fichier ZIP",
@@ -24,6 +41,8 @@ const labels: Record<string, string> = {
 export const InstallModal = () => {
   const [showTetris, setShowTetris] = useState(false);
   const installation = state.installation.use();
+  const busy = state.isWriting.use();
+  const retry = useRetryInstall();
   const running = installation.isInstalling;
   const results = installation.results;
   const audio = installation.audioFileGenerationProgress;
@@ -95,6 +114,7 @@ export const InstallModal = () => {
                   animated
                 />
               )}
+              <SpaceLine space={installation.temporarySpace} />
             </>
           ) : (
             <Text c="dimmed">
@@ -105,6 +125,9 @@ export const InstallModal = () => {
             </Text>
           )}
         </div>
+        {running && installation.fileFailure && (
+          <FailurePanel failure={installation.fileFailure} />
+        )}
         {running && (
           <Alert variant="light" color="teal">
             Gardez la Lunii branchée et cette page ouverte jusqu’à la fin de la
@@ -125,12 +148,29 @@ export const InstallModal = () => {
             title={result.name}
           >
             {result.message}
+            {result.failedAsset && (
+              <Text size="sm" mt={6}>
+                Fichier en cause : <FilePath path={result.failedAsset} />
+              </Text>
+            )}
+            <FfmpegDetails lines={result.ffmpegLog} />
+            {!!result.replacedBySilence?.length && (
+              <Text size="sm" mt={6} component="div">
+                Remplacés par un silence :{" "}
+                {result.replacedBySilence.map((path, index) => (
+                  <span key={path}>
+                    {index > 0 && ", "}
+                    <FilePath path={path} />
+                  </span>
+                ))}
+              </Text>
+            )}
           </Alert>
         ))}
         {failed && (
           <Text size="sm">
-            Fermez cette fenêtre. Si une récupération est nécessaire, elle sera
-            proposée au-dessus de votre bibliothèque.
+            Réessayez, ou fermez cette fenêtre. Si une récupération est
+            nécessaire, elle sera proposée au-dessus de votre bibliothèque.
           </Text>
         )}
         {running && (
@@ -150,6 +190,16 @@ export const InstallModal = () => {
         )}
         {!running && (
           <Group justify="flex-end">
+            {installation.retry && (
+              <Button
+                variant="light"
+                leftSection={<IconRefresh size={16} />}
+                disabled={busy}
+                onClick={() => void retry()}
+              >
+                Réessayer ce pack
+              </Button>
+            )}
             <Button onClick={close}>Retour à mes histoires</Button>
           </Group>
         )}

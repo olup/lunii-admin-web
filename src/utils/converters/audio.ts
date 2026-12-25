@@ -2,6 +2,11 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { state } from "../../store";
 import { cleanMp3Header } from "../mp3";
 
+const STALL_TIMEOUT_MINUTES = 5;
+const LOG_LINES = 12;
+
+export class AudioEngineError extends Error {}
+
 let ready: Promise<FFmpeg> | undefined;
 async function deadline<T>(
   task: Promise<T>,
@@ -94,8 +99,8 @@ async function loadFFmpeg() {
       controller.abort();
       ffmpeg.terminate();
       ready = undefined;
-      throw new Error(
-        "Le moteur audio est indisponible. Vérifiez votre connexion puis relancez l’installation.",
+      throw new AudioEngineError(
+        "Le moteur audio est indisponible. Vérifiez votre connexion, puis réessayez.",
         { cause: error },
       );
     } finally {
@@ -133,6 +138,16 @@ export function isLuniiMp3(bytes: Uint8Array) {
   return true;
 }
 
+export class ConversionError extends Error {
+  constructor(
+    message: string,
+    readonly ffmpegLog: string[],
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
 export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
   const bytes = new Uint8Array(await inputFile.arrayBuffer());
   const isMp3 =
@@ -142,6 +157,7 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
   const ffmpeg = await loadFFmpeg();
   state.installation.step.set("CONVERTING");
   state.installation.audioFileGenerationProgress.conversionProgress.set(0);
+  const log: string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let renew = () => {};
   const stalled = new Promise<never>((_, reject) => {
@@ -149,18 +165,30 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
       clearTimeout(timer);
       timer = setTimeout(() => {
         ffmpeg.terminate();
-        reject(new Error("La conversion ne progresse plus."));
-      }, 120_000);
+        reject(
+          new Error(
+            `FFmpeg n’a montré aucune activité pendant ${STALL_TIMEOUT_MINUTES} minutes.`,
+          ),
+        );
+      }, STALL_TIMEOUT_MINUTES * 60_000);
     };
     renew();
   });
+  // Log output counts as activity, so a conversion without progress reports is not killed.
+  const onLog = ({ message }: { message: string }) => {
+    log.push(message);
+    if (log.length > LOG_LINES) log.shift();
+    renew();
+  };
   ffmpeg.on("progress", renew);
+  ffmpeg.on("log", onLog);
   try {
     return await Promise.race([
       stalled,
       (async () => {
         await ffmpeg.writeFile("input", bytes);
         const code = await ffmpeg.exec([
+          "-hide_banner",
           "-i",
           "input",
           "-map",
@@ -179,10 +207,15 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
           "0",
           "output.mp3",
         ]);
-        if (code !== 0) throw new Error("Conversion refusée.");
+        if (code !== 0)
+          throw new Error(
+            `FFmpeg n’a pas pu convertir ce fichier (code ${code}).`,
+          );
         const data = await ffmpeg.readFile("output.mp3");
         if (!(data instanceof Uint8Array) || !isLuniiMp3(data))
-          throw new Error("Le fichier audio converti est invalide.");
+          throw new Error(
+            "Le fichier converti n’est pas un MP3 lisible par la Lunii.",
+          );
         await ffmpeg.deleteFile("input");
         await ffmpeg.deleteFile("output.mp3");
         return data;
@@ -191,12 +224,16 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
   } catch (error) {
     ffmpeg.terminate();
     ready = undefined;
-    throw new Error(
-      "La conversion audio a échoué ou n’a plus progressé depuis deux minutes. Vérifiez le fichier audio, puis réessayez.",
+    const reason =
+      error instanceof Error ? error.message : "erreur de conversion inconnue.";
+    throw new ConversionError(
+      `La conversion audio a échoué : ${reason}`,
+      [...log],
       { cause: error },
     );
   } finally {
     clearTimeout(timer);
     ffmpeg.off("progress", renew);
+    ffmpeg.off("log", onLog);
   }
 }
