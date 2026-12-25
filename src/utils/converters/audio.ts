@@ -225,7 +225,7 @@ export async function convertAudioToMP3(inputFile: File): Promise<Uint8Array> {
     ffmpeg.terminate();
     ready = undefined;
     const reason =
-      error instanceof Error ? error.message : "erreur inconnue du moteur.";
+      error instanceof Error ? error.message : "erreur de conversion inconnue.";
     throw new ConversionError(
       `La conversion audio a échoué : ${reason}`,
       [...log],
