@@ -1,4 +1,46 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import JSZip from "jszip";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  "base64",
+);
+async function packZip(
+  uuid: string,
+  title: string,
+  withImage = true,
+  audio?: { name: string; data: string },
+) {
+  const zip = new JSZip();
+  zip.file(
+    "story.json",
+    JSON.stringify({
+      uuid,
+      title,
+      actionNodes: [{ id: "action", options: [uuid] }],
+      stageNodes: [
+        {
+          uuid,
+          image: "cover.png",
+          audio: audio?.name,
+          okTransition: null,
+          homeTransition: null,
+          controlSettings: {
+            wheel: true,
+            ok: true,
+            home: true,
+            pause: true,
+            autoplay: false,
+          },
+        },
+      ],
+    }),
+  );
+  zip.folder("assets");
+  if (withImage) zip.file("assets/cover.png", PNG);
+  if (audio) zip.file(`assets/${audio.name}`, audio.data);
+  return zip.generateAsync({ type: "base64" });
+}
 
 test("connect screen, theme, cancellation and narrow viewport", async ({
   page,
@@ -400,4 +442,240 @@ test("failed metadata save keeps the entered text and allows a retry", async ({
   await expect(
     page.getByRole("button", { name: "Enregistrer", exact: true }),
   ).toBeDisabled();
+});
+
+// A [first, later] pair serves `first` on the first read and `later` afterwards,
+// like a ZIP repaired on disk.
+async function pickZips(page: Page, zips: [string, string | [string, string]][]) {
+  await page.evaluate((zips) => {
+    const file = (base64: string, name: string) =>
+      new File(
+        [Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))],
+        name,
+        { type: "application/zip" },
+      );
+    const handles = zips.map(([name, archive]) => {
+      let reads = 0;
+      return {
+        kind: "file",
+        name,
+        getFile: async () =>
+          file(
+            typeof archive === "string" ? archive : archive[reads++ ? 1 : 0],
+            name,
+          ),
+      } as FileSystemFileHandle;
+    });
+    window.showOpenFilePicker = async () => handles;
+  }, zips);
+}
+
+test("a failing file pauses the install until it is retried or the pack is cancelled", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const first = "00000000-0000-0000-0000-000000000021";
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "premier.zip",
+      [await packZip(first, "Premier", false), await packZip(first, "Premier")],
+    ],
+    [
+      "second.zip",
+      await packZip("00000000-0000-0000-0000-000000000022", "Second"),
+    ],
+  ]);
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const panel = dialog.getByRole("alert").filter({
+    hasText: "Un fichier bloque l’installation",
+  });
+  await expect(panel).toContainText("Ce fichier est absent du ZIP.");
+  await expect(panel).toContainText("Fichier en cause : assets/cover.png");
+  await expect(dialog).toContainText(
+    "Espace disponible pour les fichiers temporaires",
+  );
+  await expect(
+    panel.getByRole("button", { name: "Remplacer par un silence" }),
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "Réessayer ce fichier" }).click();
+  await expect(panel).toContainText("Fichier en cause : assets/cover.png");
+  await panel.getByRole("button", { name: "Annuler ce pack" }).click();
+  await expect(dialog).toContainText("Installation interrompue");
+  await expect(dialog).toContainText("Fichier en cause : assets/cover.png");
+  await expect(dialog).toContainText("1 pack(s) restant(s)");
+  await dialog.getByRole("button", { name: "Réessayer ce pack" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
+  await expect(dialog).toContainText("2 pack(s) installé(s).");
+  await expect(dialog).toContainText("premier.zip");
+  await expect(dialog).toContainText("second.zip");
+  await expect(dialog.getByRole("button", { name: /Réessayer/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Retour à mes histoires" }).click();
+  await expect(page.locator(".pack-row")).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
+test("an audio file that cannot be converted can be replaced by silence", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "son.zip",
+      await packZip("00000000-0000-0000-0000-000000000051", "Son", true, {
+        name: "bad.ogg",
+        data: "invalid audio",
+      }),
+    ],
+  ]);
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const panel = dialog.getByRole("alert").filter({
+    hasText: "Un fichier bloque l’installation",
+  });
+  await expect(panel).toContainText("FFmpeg n’a pas pu convertir ce fichier", {
+    timeout: 120_000,
+  });
+  await expect(panel).toContainText("Fichier en cause : assets/bad.ogg");
+  await panel.getByText("Dernières lignes de FFmpeg").click();
+  await expect(panel.locator("pre")).not.toBeEmpty();
+  await panel.getByRole("button", { name: "Réessayer ce fichier" }).click();
+  await expect(panel).toContainText("FFmpeg n’a pas pu convertir ce fichier", {
+    timeout: 120_000,
+  });
+  await panel.getByRole("button", { name: "Remplacer par un silence" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
+  await expect(dialog).toContainText(
+    "Remplacés par un silence : assets/bad.ogg",
+  );
+  await dialog.getByRole("button", { name: "Retour à mes histoires" }).click();
+  await expect(page.locator(".pack-row")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("an unavailable audio engine pauses the install without blaming the file", async ({
+  page,
+}) => {
+  await page.route("**/cdn.jsdelivr.net/**", (route) => route.abort());
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "son.zip",
+      await packZip("00000000-0000-0000-0000-000000000061", "Son", true, {
+        name: "son.ogg",
+        data: "audio",
+      }),
+    ],
+  ]);
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const panel = dialog.getByRole("alert").filter({
+    hasText: "L’installation est en pause",
+  });
+  await expect(panel).toContainText("Le moteur audio est indisponible.");
+  await expect(panel).not.toContainText("Fichier en cause");
+  await expect(
+    panel.getByRole("button", { name: "Remplacer par un silence" }),
+  ).toHaveCount(0);
+  await panel.getByRole("button", { name: "Réessayer", exact: true }).click();
+  await expect(panel).toContainText("Le moteur audio est indisponible.");
+  await panel.getByRole("button", { name: "Annuler ce pack" }).click();
+  await expect(dialog).toContainText("Installation interrompue");
+  await expect(dialog).toContainText("Le moteur audio est indisponible.");
+  await expect(dialog).not.toContainText("Fichier en cause");
+});
+
+test("an install stops early when the computer lacks space for temporary files", async ({
+  page,
+}) => {
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "pack.zip",
+      await packZip("00000000-0000-0000-0000-000000000031", "Pack"),
+    ],
+  ]);
+  await page.evaluate(() => {
+    const estimate = navigator.storage.estimate.bind(navigator.storage);
+    navigator.storage.estimate = async () => ({ quota: 100, usage: 0 });
+    (window as unknown as { restoreEstimate: () => void }).restoreEstimate =
+      () => (navigator.storage.estimate = estimate);
+  });
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(
+    "Pas assez d’espace sur cet ordinateur pour préparer ce pack.",
+  );
+  await page.evaluate(() =>
+    (window as unknown as { restoreEstimate: () => void }).restoreEstimate(),
+  );
+  await dialog.getByRole("button", { name: "Réessayer ce pack" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
+});
+
+test("a full Lunii during the copy is reported as a space problem", async ({
+  page,
+}) => {
+  await page.goto("/?demo=empty");
+  await expect(
+    page.getByRole("heading", { name: "La prochaine histoire commence ici" }),
+  ).toBeVisible();
+  await pickZips(page, [
+    [
+      "pack.zip",
+      await packZip("00000000-0000-0000-0000-000000000041", "Pack"),
+    ],
+  ]);
+  await page.evaluate(async () => {
+    const { demoState: state } = await import(
+      /* @vite-ignore */ "/src/dev/fixture.ts"
+    );
+    const write = FileSystemWritableFileStream.prototype.write;
+    const target = window as unknown as { deviceFull: boolean };
+    target.deviceFull = true;
+    // Every write during the copy step targets the device.
+    FileSystemWritableFileStream.prototype.write = function (data) {
+      if (target.deviceFull && state.installation.step.peek() === "COPYING")
+        return Promise.reject(
+          new DOMException("Disk full", "QuotaExceededError"),
+        );
+      return write.call(this, data);
+    };
+  });
+  await page
+    .getByRole("button", { name: "Installer des packs", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("La Lunii n’a plus assez d’espace libre.");
+  await expect(dialog).toContainText("Ce pack occupe environ 1 Mo.");
+  await page.evaluate(() => {
+    (window as unknown as { deviceFull: boolean }).deviceFull = false;
+  });
+  await dialog.getByRole("button", { name: "Réessayer ce pack" }).click();
+  await expect(dialog).toContainText("Vos histoires sont prêtes");
 });

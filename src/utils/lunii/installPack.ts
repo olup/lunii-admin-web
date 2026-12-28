@@ -1,8 +1,16 @@
 import { stringify } from "yaml";
 import { BLANK_MP3_FILE } from "..";
-import { resetPackInstallationState, state } from "../../store";
+import {
+  askFileFailure,
+  resetPackInstallationState,
+  state,
+} from "../../store";
 import { encryptFirstBlock, v2CommonKey } from "../cipher";
-import { convertAudioToMP3 } from "../converters/audio";
+import {
+  AudioEngineError,
+  ConversionError,
+  convertAudioToMP3,
+} from "../converters/audio";
 import { convertImageToBmp4 } from "../converters/image";
 import { encryptAes } from "../crypto/aes";
 import { encryptXxtea } from "../crypto/xxtea";
@@ -22,10 +30,38 @@ import { generateBinaryFromAssetIndex } from "../generators/asset";
 import { v2GenerateBtBinary, v3GenerateBtBinary } from "../generators/bt";
 import { generateLiBinary } from "../generators/li";
 import { generateNiBinary } from "../generators/ni";
+import {
+  availableTemporarySpace,
+  deviceSpaceMessage,
+  directorySize,
+  isMissingFile,
+  isOutOfSpace,
+  temporarySpace,
+  temporarySpaceMessage,
+} from "../storage";
 import { unzip } from "../zip";
 import { DeviceV2, DeviceV3 } from "./deviceInfo";
 import { installPreparedPack } from "./transactions";
 import { PackMetadata, StudioPack } from "./types";
+
+export class PackFileError extends Error {
+  readonly ffmpegLog: string[];
+  constructor(
+    readonly asset: string,
+    cause: unknown,
+  ) {
+    super(
+      cause instanceof Error
+        ? cause.message
+        : "Ce fichier n’a pas pu être préparé.",
+      { cause },
+    );
+    this.ffmpegLog = cause instanceof ConversionError ? cause.ffmpegLog : [];
+  }
+}
+
+const refreshTemporarySpace = async () =>
+  state.installation.temporarySpace.set((await temporarySpace()) ?? null);
 
 export const installPack = async (
   archive: FileSystemFileHandle,
@@ -57,17 +93,67 @@ export const installPack = async (
       await root.removeEntry(entry.name, { recursive: true });
     }
   }
+  // Lower bound: the extracted files take at least the ZIP's size.
+  const available = await availableTemporarySpace();
+  if (available !== undefined && available < file.size) {
+    throw new Error(temporarySpaceMessage(available, file.size));
+  }
   const tempName = `lunii-install-${crypto.randomUUID()}`;
-  const tempDir = await root.getDirectoryHandle(tempName, { create: true });
+  let copying = false;
   try {
+    const tempDir = await root.getDirectoryHandle(tempName, { create: true });
     // Each attempt owns its staging directory, including after a tab crash.
     const zipDir = await tempDir.getDirectoryHandle("zip", { create: true });
     const outDir = await tempDir.getDirectoryHandle("output", {
       create: true,
     });
 
-    // unzip the archive
     await unzip(file, zipDir);
+    await refreshTemporarySpace();
+
+    const replacedBySilence: string[] = [];
+    const convertPackFile = async (
+      name: string,
+      convert: (file: File) => Promise<Uint8Array>,
+      placeholder?: Uint8Array,
+    ) => {
+      const path = "assets/" + name;
+      for (;;) {
+        let failure: PackFileError | AudioEngineError;
+        try {
+          const handle = await getFileHandleFromPath(zipDir, path);
+          return await convert(await handle.getFile());
+        } catch (error) {
+          failure =
+            error instanceof AudioEngineError
+              ? error
+              : new PackFileError(
+                  path,
+                  isMissingFile(error)
+                    ? new Error("Ce fichier est absent du ZIP.", {
+                        cause: error,
+                      })
+                    : error,
+                );
+          if (isOutOfSpace(error)) throw failure;
+        }
+        await refreshTemporarySpace();
+        // A missing engine says nothing about the file, so it must not be blamed or silenced.
+        const fileFailure = failure instanceof PackFileError ? failure : null;
+        const choice = await askFileFailure({
+          asset: fileFailure?.asset,
+          message: failure.message,
+          ffmpegLog: fileFailure?.ffmpegLog ?? [],
+          canSkip: !!fileFailure && placeholder !== undefined,
+        });
+        if (choice === "retry") continue;
+        if (choice === "skip" && placeholder) {
+          replacedBySilence.push(path);
+          return placeholder;
+        }
+        throw failure;
+      }
+    };
 
     // read the pack.json
     const packJson = await readFileAsText(
@@ -159,22 +245,17 @@ export const installPack = async (
 
     state.installation.step.set("IMAGES");
 
-    // convert and write all images to bmp4
     for (const asset of imageAssetList) {
-      const handle = await getFileHandleFromPath(
-        zipDir,
-        "assets/" + asset.name,
-      );
-      const imageFile = await handle.getFile();
-
-      const bmpBlob = await convertImageToBmp4(imageFile);
-      const bmp = new Uint8Array(await bmpBlob.arrayBuffer());
+      const bmp = await convertPackFile(asset.name, async (imageFile) => {
+        const bmpBlob = await convertImageToBmp4(imageFile);
+        return new Uint8Array(await bmpBlob.arrayBuffer());
+      });
 
       const cipheredBmp = await encryptFirstBlock(bmp, encrypt);
 
       const assetName = asset.position.toString().padStart(8, "0");
       await writeFile(outDir, "rf/000/" + assetName, cipheredBmp, true);
-      // await writeFile(outDir, "rf/000/" + assetName + "-debug.bmp", bmp, true); // debug
+      await refreshTemporarySpace();
     }
     console.log("All images were successfully converted to bmp4");
 
@@ -197,14 +278,11 @@ export const installPack = async (
         continue;
       }
 
-      // otherwise convert the file
-      const handle = await getFileHandleFromPath(
-        zipDir,
-        "assets/" + asset.name,
+      const mp3 = await convertPackFile(
+        asset.name,
+        convertAudioToMP3,
+        BLANK_MP3_FILE,
       );
-      const audioFile = await handle.getFile();
-
-      const mp3 = await convertAudioToMP3(audioFile);
       const cipheredMp3 = await encryptFirstBlock(mp3, encrypt);
 
       await writeFile(outDir, "sf/000/" + assetName, cipheredMp3, true);
@@ -215,6 +293,7 @@ export const installPack = async (
       state.installation.audioFileGenerationProgress.doneCount.set(
         asset.position + 1,
       );
+      await refreshTemporarySpace();
     }
     console.log("All audios were successfully converted to mp3");
 
@@ -224,12 +303,24 @@ export const installPack = async (
     console.log("Metadata was successfully generated");
 
     state.installation.step.set("COPYING");
-    await installPreparedPack(deviceHandle, metadata.uuid, outDir);
+    copying = true;
+    try {
+      await installPreparedPack(deviceHandle, metadata.uuid, outDir);
+    } catch (error) {
+      if (!isOutOfSpace(error)) throw error;
+      const packSize = await directorySize(outDir).catch(() => undefined);
+      throw new Error(deviceSpaceMessage(packSize), { cause: error });
+    }
 
     const hasTitle = typeof pack.title === "string" && pack.title.trim() !== "";
-    return { hasTitle, archiveSize: file.size };
+    return { hasTitle, archiveSize: file.size, replacedBySilence };
+  } catch (error) {
+    if (copying || !isOutOfSpace(error)) throw error;
+    throw new Error(
+      temporarySpaceMessage(await availableTemporarySpace(), file.size),
+      { cause: error },
+    );
   } finally {
-    // clean
     await root.removeEntry(tempName, { recursive: true }).catch(() => {});
     console.log("Temporary files were successfully removed");
     resetPackInstallationState();
